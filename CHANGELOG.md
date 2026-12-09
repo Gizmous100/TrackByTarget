@@ -1,5 +1,9 @@
 # Track By Target
 
+## 1.1.1
+
+- **Now on CurseForge.** Install and update it with the CurseForge app: pick your *WoW Forever* installation first. The addon itself is the same as in 1.1.0.
+
 ## 1.1.0
 
 - **A settings window**, made like Addon Overlap's. `/autotrack` opens it. At the top it shows whether automatic switching runs, the tracking that is on, your target, and where the addon goes back after this fight. Only spell trackings are listed, not the town's (Flight Master, Mailbox...).

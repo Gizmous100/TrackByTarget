@@ -1,0 +1,67 @@
+<h1>Track By Target</h1>
+<p>Target a beast and Track Beasts goes on. Target a humanoid and it's Track Humanoids. When the fight is over, you are back on Find Herbs or Find Minerals.</p>
+<p><strong>Track By Target</strong> turns on the tracking for your target's creature type, and after the fight goes back to your gathering.</p>
+<p>Type <code>/autotrack</code> or click the minimap button.</p>
+
+<h2>How it works</h2>
+<ul>
+<li><strong>You target a living enemy:</strong> the tracking for its type goes on. Seven types:
+<ul>
+<li>Beast, Dragonkin, Elemental, Giant: the hunter's tracking;</li>
+<li>Demon: Track Demons, or the warlock's Sense Demons;</li>
+<li>Undead: Track Undead, or the paladin's Sense Undead;</li>
+<li>Humanoid: Track Humanoids, for hunters and for druids in Cat Form.</li>
+</ul>
+</li>
+<li><strong>A friendly or dead target changes nothing.</strong> Talking to a quest giver keeps your tracking.</li>
+<li><strong>In combat</strong> the game doesn't let addons change the tracking. Track By Target waits until the fight is over.</li>
+</ul>
+
+<h2>After the fight</h2>
+<p>With no living enemy in target and out of combat, it goes back, as you choose:</p>
+<ul>
+<li>to the gathering that was on before: Find Herbs, Find Minerals or Find Treasure (the default);</li>
+<li>always to Find Herbs, or always to Find Minerals;</li>
+<li>or it stays on the creature tracking.</li>
+</ul>
+<p>Only a tracking the addon turned on is changed back. One you chose yourself stays.</p>
+
+<h2>Hunters: only with Improved Tracking</h2>
+<p>By default a hunter's automatic switching runs only while the <strong>Improved Tracking</strong> talent (Survival) is taken. The addon reads it from your talent tree. Other classes don't have this talent, so for them nothing changes. <code>/autotrack talent</code> turns this check off.</p>
+
+<h2>The window</h2>
+<ul>
+<li><strong>Switching:</strong> automatic switching, the Improved Tracking check, chat messages, the minimap button.</li>
+<li><strong>Creature types:</strong> which tracking it may turn on by itself. A green name: your character knows that tracking. A gray one: it doesn't.</li>
+<li><strong>After the fight:</strong> stay, back to the gathering from before, Find Herbs, or Find Minerals.</li>
+<li><strong>Track target now:</strong> the tracking for your target's type right away, friendly and dead targets too. Also a key binding: <em>Options &gt; Keybindings &gt; AddOns</em>.</li>
+</ul>
+<p>At the top it shows whether automatic switching runs, the tracking that is on, your target, and where it goes back after this fight.</p>
+<p><strong>The minimap button:</strong> left-click opens the window, right-click turns automatic switching on or off, drag moves it round the map. Its icon is gray while automatic switching doesn't run.</p>
+
+<h2>Commands</h2>
+<table>
+<thead>
+<tr><th>Command</th><th>What it does</th></tr>
+</thead>
+<tbody>
+<tr><td><code>/autotrack</code> or <code>/atrack</code></td><td>open or close the window</td></tr>
+<tr><td><code>/autotrack auto</code></td><td>automatic switching on or off</td></tr>
+<tr><td><code>/autotrack now</code></td><td>track your target's type now (friendly or dead targets too)</td></tr>
+<tr><td><code>/autotrack msg</code></td><td>chat messages on tracking changes on or off</td></tr>
+<tr><td><code>/autotrack minimap</code></td><td>minimap button on or off</td></tr>
+<tr><td><code>/autotrack talent</code></td><td>hunters: switch only with Improved Tracking, on or off</td></tr>
+<tr><td><code>/autotrack info</code></td><td>what the addon reads: the talent and the trackings that are on</td></tr>
+<tr><td><code>/autotrack help</code></td><td>list the commands</td></tr>
+</tbody>
+</table>
+
+<h2>Privacy and safety</h2>
+<ul>
+<li><strong>Nothing leaves your game.</strong> The addon sends nothing anywhere. Its messages go only to your own chat window.</li>
+<li><strong>Only what the game allows.</strong> It changes the tracking out of combat, with the game's own tracking function.</li>
+</ul>
+
+<h2>Reporting a problem</h2>
+<p>Open a <a href="https://github.com/Gizmous100/TrackByTarget/issues">GitHub issue</a> with a screenshot of the window and the output of <code>/autotrack info</code>.</p>
+<p>Source code: <a href="https://github.com/Gizmous100/TrackByTarget">github.com/Gizmous100/TrackByTarget</a> (MIT license).</p>

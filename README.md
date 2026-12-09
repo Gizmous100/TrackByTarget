@@ -1,3 +1,5 @@
+<p align="center"><img src=".github/logo.png" width="128" alt="Track By Target logo"></p>
+
 # Track By Target
 
 A World of Warcraft addon (WoW Forever) that turns on the tracking for your target's creature type: Track Beasts on a beast, Track Humanoids on a humanoid, and so on. After the fight it goes back to Find Herbs or Find Minerals.
@@ -6,6 +8,9 @@ Type `/autotrack` in game, or click the minimap button.
 
 ## Install
 
+**From CurseForge:** install it with the CurseForge app. Pick your *WoW Forever* installation first.
+
+**From GitHub:**
 1. Download the latest release zip (or *Code → Download ZIP*).
 2. Put the folder into `World of Warcraft\_forever_\Interface\AddOns\`.
 3. Make sure the folder is named exactly **`TrackByTarget`**. *Download ZIP* names it `TrackByTarget-main`, so rename it.
@@ -65,7 +70,11 @@ GitHub runs them on every push.
 
 ## Releases
 
-A tag such as `v1.2.0` builds the zip and publishes it as a GitHub release (`.github/workflows/release.yml`, with the BigWigs packager). The tag must match `## Version:` in `TrackByTarget.toc`, and `CHANGELOG.md` needs a `## 1.2.0` section.
+A tag such as `v1.2.0` builds the zip and publishes it as a GitHub release (`.github/workflows/release.yml`, with the BigWigs packager). The tag must match `## Version:` in `TrackByTarget.toc`, and `CHANGELOG.md` needs a `## 1.2.0` section. The zip also goes to CurseForge as a WoW Forever file, when the `.toc` has `## X-Curse-Project-ID` and the repository has a `CF_API_TOKEN` secret.
+
+*Actions → Release → Run workflow* only builds the zip, as a downloadable artifact, without publishing anything.
+
+A release doesn't change the CurseForge project page. The page's description is kept in `.github/curseforge-description.html`, as HTML. When a release adds or renames a feature, update that file and paste it into **Description** in the CurseForge author console. The project's logo is `.github/logo.png`.
 
 ## License
 
