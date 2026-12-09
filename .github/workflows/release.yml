@@ -1,0 +1,83 @@
+name: Release
+
+# Pushing a tag such as v1.2.0 builds the zip and publishes it:
+#   - on CurseForge, once the .toc has "## X-Curse-Project-ID" and the repo has the CF_API_TOKEN secret;
+#   - as a GitHub release.
+# A tag with "beta" or "alpha" in it (v1.2.0-beta) makes a beta / alpha file on CurseForge.
+# The "Run workflow" button on the Actions page only builds the zip, without publishing it, to check it.
+# Every push also runs the tests (tests/test_trackbytarget.lua) against the fake WoW API.
+on:
+  push:
+    branches:
+      - main
+    tags:
+      - "v*"
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Get the code
+        uses: actions/checkout@v7
+
+      - name: Install LuaJIT
+        run: sudo apt-get update && sudo apt-get install -y luajit
+
+      - name: Run the tests
+        run: luajit tests/test_trackbytarget.lua
+
+  release:
+    needs: test
+    if: github.ref_type == 'tag' || github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-latest
+    env:
+      CF_API_TOKEN: ${{ secrets.CF_API_TOKEN }}
+      GH_API_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+    steps:
+      - name: Get the code
+        uses: actions/checkout@v7
+        with:
+          fetch-depth: 0 # the whole history, for the packager
+
+      - name: Check the tag against the .toc version and CHANGELOG.md
+        if: github.ref_type == 'tag'
+        run: |
+          version="$(sed -n 's/^## Version:[[:space:]]*//p' 'TrackByTarget.toc' | tr -d '\r[:space:]')"
+          tag="${GITHUB_REF_NAME#v}"
+          if [ "${tag%%-*}" != "$version" ]; then
+            echo "::error::The tag $GITHUB_REF_NAME does not match '## Version: $version' in TrackByTarget.toc"
+            exit 1
+          fi
+          if ! grep -q "^## ${version}[[:space:]]*\$" CHANGELOG.md; then
+            echo "::error::CHANGELOG.md has no '## $version' section"
+            exit 1
+          fi
+          if ! grep -q '^## X-Curse-Project-ID:[[:space:]]*[0-9]' 'TrackByTarget.toc'; then
+            echo "::warning::No X-Curse-Project-ID in the .toc: this release goes to GitHub only"
+          elif [ -z "$CF_API_TOKEN" ]; then
+            echo "::warning::No CF_API_TOKEN secret: this release goes to GitHub only"
+          fi
+
+      - name: Build and publish
+        if: github.ref_type == 'tag'
+        uses: BigWigsMods/packager@v2
+
+      - name: Build only (test run, nothing is published)
+        if: github.ref_type != 'tag'
+        uses: BigWigsMods/packager@v2
+        with:
+          args: -d
+
+      - name: Keep the test zip
+        if: github.ref_type != 'tag'
+        uses: actions/upload-artifact@v7
+        with:
+          name: test-build
+          path: .release/*.zip
+          include-hidden-files: true # .release starts with a dot
+          if-no-files-found: error

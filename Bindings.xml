@@ -1,0 +1,5 @@
+<Bindings>
+	<Binding name="TRACKBYTARGET_NOW" header="TRACKBYTARGET" category="ADDONS">
+		TrackByTarget_Now()
+	</Binding>
+</Bindings>

@@ -1,0 +1,11 @@
+# BigWigs packager settings (used by .github/workflows/release.yml).
+# Files and folders starting with a dot (.github, .gitignore, .pkgmeta...) are left out on their own.
+package-as: TrackByTarget
+
+manual-changelog:
+  filename: CHANGELOG.md
+  markup-type: markdown
+
+ignore:
+  - README.md
+  - tests
