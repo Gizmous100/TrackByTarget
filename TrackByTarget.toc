@@ -1,7 +1,7 @@
 ## Interface: 16001
 ## Title: |cff33ccffTrack By Target|r
 ## Notes: Turns on the tracking that matches your target's creature type (Beast, Humanoid, Undead...), and after the fight goes back to Find Herbs or Find Minerals. /autotrack
-## Version: 1.1.1
+## Version: 1.2.0
 ## Category: Combat
 ## X-License: MIT
 ## X-Curse-Project-ID: 1863101

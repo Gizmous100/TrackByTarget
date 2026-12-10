@@ -41,6 +41,7 @@ local function newObj(parent)
     return o
 end
 function Obj:RegisterEvent(e) self.events[e] = true end
+function Obj:RegisterUnitEvent(e) self.events[e] = true end
 function Obj:UnregisterEvent(e) self.events[e] = nil end
 function Obj:SetScript(name, fn) self.scripts[name] = fn end
 function Obj:GetScript(name) return self.scripts[name] end
@@ -79,7 +80,7 @@ function Obj:AddDoubleLine(l, r) self.lines[#self.lines + 1] = l .. ": " .. r en
 
 function CreateFrame(kind, name, parent, template)
     local f = newObj(parent)
-    f.kind, f.template = kind, template
+    f.kind, f.template, f.globalName = kind, template, name
     if template == "UICheckButtonTemplate" then f.Text = newObj(f) end
     if name then _G[name] = f end
     frames[#frames + 1] = f
@@ -165,20 +166,87 @@ C_Minimap = {
     -- one tracking at a time, as in Classic
     SetTracking = function(i, on)
         if state.combat or state.refuse then error("ADDON_ACTION_BLOCKED") end
+        state.sets = state.sets + 1
+        if state.ignore then return end -- the game takes the call and casts nothing
+        state.sets = state.sets - 1
         for _, t in ipairs(tracking) do if not t.other then t.active = false end end
         tracking[i].active = on
         state.sets = state.sets + 1
+        fire("MINIMAP_UPDATE_TRACKING") -- the game says so after a change
     end,
 }
 
+-- Time and timers, for the tests that turn them on (useTimers); the others run without them, as a client without
+-- C_Timer: everything at once.
+local now, timers = 0, {}
+local function useTimers()
+    now, timers = 100, {}
+    GetTime = function() return now end
+    C_Timer = {
+        After = function(seconds, fn) timers[#timers + 1] = { at = now + seconds, fn = fn } end,
+        NewTicker = function(seconds, fn) timers[#timers + 1] = { at = now + seconds, fn = fn, every = seconds } end,
+    }
+end
+-- time goes on: the timers due by then run (a ticker once, then again a period later)
+local function wait(seconds)
+    now = now + seconds
+    local due = {}
+    for i = #timers, 1, -1 do
+        if timers[i].at <= now then table.insert(due, 1, table.remove(timers, i)) end
+    end
+    for _, t in ipairs(due) do
+        if t.every then timers[#timers + 1] = { at = now + t.every, fn = t.fn, every = t.every } end
+        t.fn()
+    end
+end
+
+-- You pick a tracking in the minimap's menu (not the addon: state.sets doesn't count it).
+local function pickByHand(name)
+    for _, t in ipairs(tracking) do if not t.other then t.active = false end end
+    tracking[indexOf(name)].active = true
+    fire("MINIMAP_UPDATE_TRACKING")
+end
+
+-- The place you are in: GetInstanceInfo's name, type and map ID (8th value). nil: the open world.
+local RUINS = { name = "Ruins of Lordaeron", id = 2999 }
+local HALL = { name = "Hall of Thanes", id = 2998 }
+function GetInstanceInfo()
+    local i = state.instance
+    if not i then return "Eastern Kingdoms", "none", 0, "", 0, 0, false, 0 end
+    return i.name, i.type or "party", 1, "Normal", 5, 0, false, i.id
+end
+
+-- a loading screen into a place (nil: out of it); reload: after a /reload
+local function enter(place, reload)
+    state.instance = place
+    fire("PLAYER_ENTERING_WORLD", false, reload == true)
+end
+
+-- Your position outside (state.pos: { c, x, y }, yards), as UnitPosition gives it: y, x, z, continent.
+function UnitPosition()
+    local p = not state.instance and state.pos
+    if p then return p.y, p.x, 0, p.c end
+end
+-- going into a place by a door: you stand at pos outside as the loading screen begins
+local function enterBy(place, pos)
+    state.pos = pos
+    fire("PLAYER_LEAVING_WORLD")
+    state.pos = nil
+    enter(place)
+end
+
 -- The talent tree: one tree, two nodes. Node 100: Humanoid Slaying (another talent), node 101: Improved Tracking.
 -- An entry's definition has the entry's ID.
-local TALENT_SPELLS = { [1000] = 19151, [1001] = 24293 }
+-- state.dupRank: a second Improved Tracking node (102) after the first, as some builds of the client have.
+local TALENT_SPELLS = { [1000] = 19151, [1001] = 24293, [1002] = 24293 }
 local realTraits = {
     GetConfigInfo = function() return { treeIDs = { 10 } } end,
-    GetTreeNodes = function() return { 100, 101 } end,
+    GetTreeNodes = function() return state.dupRank and { 100, 101, 102 } or { 100, 101 } end,
     GetNodeInfo = function(_, nodeID)
         if nodeID == 100 then return { entryIDs = { 1000 }, ranksPurchased = 1, maxRanks = 1 } end
+        if nodeID == 102 then
+            return { entryIDs = { 1002 }, ranksPurchased = state.dupRank, maxRanks = 5, isVisible = true }
+        end
         if state.talentRank == nil then return { entryIDs = {} } end
         return { entryIDs = { 1001 }, ranksPurchased = state.talentRank, maxRanks = 5 }
     end,
@@ -188,6 +256,9 @@ local realTraits = {
 C_Traits = realTraits
 C_ClassTalents = { GetActiveConfigID = function() return 1 end }
 function UnitClass() return "Hunter", state.class end
+
+-- The other addons loaded (state.addons: name = true), their saved settings in their own globals.
+C_AddOns = { IsAddOnLoaded = function(name) return state.addons ~= nil and state.addons[name] == true, true end }
 
 -- the talents changed: the addon reads them again
 local function talentsChanged() fire("TRAIT_CONFIG_UPDATED") end
@@ -207,6 +278,12 @@ function UnitCanAttack(_, u)
     return t ~= nil and t.hostile == true
 end
 function UnitIsDeadOrGhost(u) return u == "player" and state.playerDead end
+function UnitIsFeignDeath(u) return u == "player" and state.feign == true end
+-- Feign Death ends: you stand up, the aura goes
+local function standUp()
+    state.feign = false
+    fire("UNIT_AURA", "player")
+end
 local TYPE_IDS = { Beast = 1, Humanoid = 7, Undead = 6, Critter = 8, Mechanical = 9 }
 function UnitCreatureType(u)
     local t = unitData(u)
@@ -250,7 +327,7 @@ local function load(savedDB)
     UISpecialFrames = {}
     -- each load must define them again
     for _, g in ipairs({ "TrackByTarget_Now", "TrackByTarget_OnCompartmentClick", "TrackByTargetFrame",
-        "TrackByTargetMinimapButton" }) do rawset(_G, g, nil) end
+        "TrackByTargetMinimapButton", "TrackByTargetWelcome", "TrackByTargetReminder" }) do rawset(_G, g, nil) end
     local ns = {}
     for _, file in ipairs(FILES) do assert(loadfile(addonDir .. "/" .. file))("TrackByTarget", ns) end
     fire("ADDON_LOADED", "SomeOtherAddon")
@@ -265,6 +342,7 @@ local function mmButton() return rawget(_G, "TrackByTargetMinimapButton") end
 local passed, failed = 0, 0
 local function test(name, fn)
     resetTracking(); resetLog(); resetState()
+    rawset(_G, "GetTime", nil); rawset(_G, "C_Timer", nil) -- no timers unless the test asks (useTimers)
     load(nil)
     local ok, err = pcall(fn)
     if ok then passed = passed + 1; realPrint("PASS  " .. name)
@@ -385,6 +463,709 @@ test("secret value from UnitCreatureType: no error, no change", function()
     state.secret = "Beast"
     target({ type = "Beast", hostile = true })
     assert(state.sets == 0)
+end)
+
+test("the game hides a living enemy's type: no switch, one chat message a session, why", function()
+    state.secret = "Beast"
+    target({ type = "Beast", hostile = true })
+    assert(state.sets == 0)
+    assert(logHas("No switch: here the game hides the target's creature type from addons"),
+        table.concat(printed, " | "))
+    resetLog()
+    target({ type = "Beast", hostile = true })
+    assert(#printed == 0, "said it twice: " .. table.concat(printed, " | "))
+    SlashCmdList.TRACKBYTARGET("")
+    local t = shownText("Target:")
+    assert(t:find("type hidden by the game|r, enemy", 1, true), t)
+    SlashCmdList.TRACKBYTARGET("now")
+    assert(logHas("The game hides the target's creature type here."), table.concat(printed, " | "))
+end)
+
+test("the hidden-type message: not on a friendly target, not with chat messages off", function()
+    state.secret = "Humanoid"
+    target({ type = "Humanoid", hostile = false })
+    assert(#printed == 0, table.concat(printed, " | "))
+    TrackByTargetDB.announce = false
+    target({ type = "Humanoid", hostile = true })
+    assert(#printed == 0, table.concat(printed, " | "))
+end)
+
+------------------------------------------------------------------------------------------------ dungeons
+local function said() return table.concat(printed, " | ") end
+local UNDEAD = { spellID = 19884, name = "Track Undead", zone = "Ruins of Lordaeron" }
+
+test("dungeon: the creature tracking you turn on there is remembered and goes on next time", function()
+    enter(RUINS)
+    assert(state.sets == 0 and active() == "Find Herbs", active())
+    pickByHand("Track Undead")
+    assert(logHas("Ruins of Lordaeron: Track Undead remembered."), said())
+    assert(TrackByTargetDB.dungeons[2999].spellID == 19884)
+    enter(nil)
+    assert(active() == "Find Herbs", active()) -- the gathering on as you came in
+    assert(logHas("Back to Find Herbs."), said())
+    resetLog()
+    enter(RUINS)
+    assert(active() == "Track Undead", active())
+    assert(logHas("Ruins of Lordaeron: Track Undead, as last time here."), said())
+end)
+
+test("dungeon: switching by hand again updates it without a message (a mixed dungeon)", function()
+    enter(RUINS)
+    pickByHand("Track Undead")
+    resetLog()
+    pickByHand("Track Humanoids")
+    assert(TrackByTargetDB.dungeons[2999].name == "Track Humanoids")
+    assert(#printed == 0, said())
+end)
+
+-- Dire Maul: one map ID, a door for each wing
+local DM = { name = "Dire Maul", id = 429 }
+local EAST, NORTH = { c = 1, x = -3800, y = 1250 }, { c = 1, x = -3520, y = 1100 }
+
+test("wings: each entrance keeps its own tracking", function()
+    enterBy(DM, EAST)
+    pickByHand("Track Beasts")
+    assert(logHas("Dire Maul: Track Beasts remembered."), said())
+    enter(nil)
+    enterBy(DM, NORTH)
+    assert(active() == "Track Beasts", active()) -- a new entrance: the place's last tracking
+    pickByHand("Track Humanoids")
+    assert(logHas("Dire Maul, this entrance: Track Humanoids remembered. Each entrance (wing) keeps its own."),
+        said())
+    enter(nil)
+    enterBy(DM, { c = 1, x = -3805, y = 1246 }) -- the east door again, a few yards off
+    assert(active() == "Track Beasts", active())
+    enter(nil)
+    enterBy(DM, NORTH)
+    assert(active() == "Track Humanoids", active())
+    SlashCmdList.TRACKBYTARGET("info")
+    assert(logHas("dungeon: Dire Maul (map 429, entrance 2 of 2): remembered Track Humanoids"), said())
+end)
+
+test("wings: switching again in a wing is quiet and changes only that wing", function()
+    enterBy(DM, EAST)
+    pickByHand("Track Beasts")
+    enter(nil)
+    enterBy(DM, NORTH)
+    pickByHand("Track Humanoids")
+    resetLog()
+    pickByHand("Track Undead")
+    assert(#printed == 0, said())
+    local doors = TrackByTargetDB.dungeons[429].doors
+    assert(doors[1].name == "Track Beasts" and doors[2].name == "Track Undead")
+end)
+
+test("wings: summoned in, or no position: the place's last tracking", function()
+    enterBy(DM, EAST)
+    pickByHand("Track Beasts")
+    enter(nil)
+    enterBy(DM, { c = 0, x = 1500, y = -4400 }) -- a summon from another continent
+    assert(active() == "Track Beasts", active())
+    enter(nil)
+    enter(DM) -- the game gave no position
+    assert(active() == "Track Beasts", active())
+    SlashCmdList.TRACKBYTARGET("info")
+    assert(logHas("dungeon: Dire Maul (map 429, entrance unknown)"), said())
+end)
+
+test("wings: after a /reload inside, the entrance is still known", function()
+    enterBy(DM, EAST)
+    pickByHand("Track Beasts")
+    enter(nil)
+    enterBy(DM, NORTH)
+    pickByHand("Track Humanoids")
+    load(TrackByTargetDB) -- the /reload
+    fire("PLAYER_LEAVING_WORLD") -- the reload's own loading screen: inside, no position
+    enter(DM, true)
+    assert(active() == "Track Humanoids" and state.sets == 2, active()) -- 2: the way back and the new door's start
+    pickByHand("Track Undead")
+    local doors = TrackByTargetDB.dungeons[429].doors
+    assert(doors[1].name == "Track Beasts" and doors[2].name == "Track Undead")
+end)
+
+test("wings: no position as the loading screen begins: the one from a moment before is the door", function()
+    useTimers()
+    load(nil) -- the position is read each second from the login
+    state.pos = EAST
+    wait(1)
+    state.pos = nil -- the game gives none at the loading screen
+    fire("PLAYER_LEAVING_WORLD")
+    enter(DM)
+    pickByHand("Track Beasts")
+    local doors = TrackByTargetDB.dungeons[429].doors
+    assert(doors and doors[1] and doors[1].x == EAST.x, "no door")
+    SlashCmdList.TRACKBYTARGET("info")
+    assert(logHas("dungeon: Dire Maul (map 429, entrance 1 of 1)"), said())
+    local wayIn = "last loading screen from outside: position 1, -3800, 1250, from 0 s before (at the loading "
+        .. "screen: not given)"
+    assert(logHas(wayIn), said())
+    -- out again: that loading screen has no position, and the line still says how you came in
+    fire("PLAYER_LEAVING_WORLD")
+    enter(nil)
+    resetLog()
+    SlashCmdList.TRACKBYTARGET("info")
+    assert(logHas(wayIn), said())
+end)
+
+test("wings: a position older than 5 seconds is no door", function()
+    useTimers()
+    load(nil)
+    state.pos = EAST
+    wait(1)
+    state.pos = nil
+    wait(6)
+    fire("PLAYER_LEAVING_WORLD")
+    enter(DM)
+    SlashCmdList.TRACKBYTARGET("info")
+    assert(logHas("entrance unknown") and logHas("last loading screen from outside: no position: not given"), said())
+end)
+
+test("wings: the game says where you are only after PLAYER_ENTERING_WORLD: the door is still known", function()
+    state.pos = EAST
+    fire("PLAYER_LEAVING_WORLD")
+    state.pos = nil
+    fire("PLAYER_ENTERING_WORLD", false, false) -- no instance yet, as far as the game says
+    state.instance = DM
+    fire("ZONE_CHANGED_NEW_AREA")
+    pickByHand("Track Beasts")
+    local doors = TrackByTargetDB.dungeons[429].doors
+    assert(doors and doors[1] and doors[1].x == EAST.x, "no door")
+end)
+
+test("wings: no more than 8 entrances are kept, the oldest goes", function()
+    for i = 1, 9 do
+        enterBy(DM, { c = 1, x = i * 500, y = 0 })
+        pickByHand(i % 2 == 0 and "Track Beasts" or "Track Humanoids")
+        enter(nil)
+    end
+    local doors = TrackByTargetDB.dungeons[429].doors
+    assert(#doors == 8 and doors[1].x == 1000, #doors)
+end)
+
+test("dungeon: its tracking goes on 2 seconds after the loading screen, said once it is on", function()
+    useTimers()
+    TrackByTargetDB.dungeons[2999] = UNDEAD
+    enter(RUINS)
+    fire("MINIMAP_UPDATE_TRACKING") -- the menu right after the loading screen: still too early
+    assert(active() == "Find Herbs" and state.sets == 0, active())
+    wait(1)
+    assert(active() == "Find Herbs", active())
+    wait(1.2)
+    assert(active() == "Track Undead", active())
+    assert(not logHas("as last time here"), said()) -- said once the game has switched
+    wait(1.5)
+    assert(logHas("Ruins of Lordaeron: Track Undead, as last time here."), said())
+    SlashCmdList.TRACKBYTARGET("info")
+    assert(logHas("dungeon, on coming in: Track Undead on"), said())
+end)
+
+test("dungeon: the game takes the switch and does nothing: the addon says so", function()
+    useTimers()
+    TrackByTargetDB.dungeons[2999] = UNDEAD
+    state.ignore = true
+    enter(RUINS)
+    wait(2.2)
+    wait(1.5)
+    assert(active() == "Find Herbs", active())
+    assert(logHas("Ruins of Lordaeron: the game didn't turn on Track Undead."), said())
+    assert(not logHas("as last time here"), said())
+    SlashCmdList.TRACKBYTARGET("info")
+    assert(logHas("dungeon, on coming in: Track Undead not turned on by the game"), said())
+end)
+
+test("dungeon: each place keeps its own tracking", function()
+    enter(RUINS)
+    pickByHand("Track Undead")
+    enter(HALL)
+    pickByHand("Track Humanoids")
+    enter(RUINS)
+    assert(active() == "Track Undead", active())
+    enter(HALL)
+    assert(active() == "Track Humanoids", active())
+end)
+
+test("dungeon: a gathering you pick there stays when you leave, and isn't remembered", function()
+    enter(RUINS)
+    pickByHand("Track Undead")
+    pickByHand("Find Minerals")
+    state.sets = 0
+    enter(nil)
+    assert(active() == "Find Minerals" and state.sets == 0, active())
+    assert(TrackByTargetDB.dungeons[2999].name == "Track Undead")
+end)
+
+test("dungeon: coming in fighting, its tracking goes on after the fight", function()
+    TrackByTargetDB.dungeons[2999] = UNDEAD
+    state.combat = true
+    enter(RUINS)
+    assert(active() == "Find Herbs", active())
+    state.combat = false
+    fire("PLAYER_REGEN_ENABLED")
+    assert(active() == "Track Undead", active())
+end)
+
+test("dungeon: the tracking menu not there yet after the loading screen: it goes on when the menu is", function()
+    TrackByTargetDB.dungeons[2999] = UNDEAD
+    local menu = tracking
+    tracking = {}
+    enter(RUINS)
+    tracking = menu
+    fire("MINIMAP_UPDATE_TRACKING")
+    assert(active() == "Track Undead", active())
+end)
+
+test("dungeon: after a /reload inside, leaving still goes back to the gathering from before", function()
+    enter(RUINS)
+    pickByHand("Track Undead")
+    load(TrackByTargetDB) -- the /reload: the addon starts again with its saved settings
+    enter(RUINS, true)
+    assert(active() == "Track Undead" and state.sets == 0, active())
+    enter(nil)
+    assert(active() == "Find Herbs", active())
+end)
+
+test("dungeon: leaving, the game shows no tracking on right after the loading screen: back once it does", function()
+    useTimers()
+    enter(RUINS)
+    pickByHand("Track Undead")
+    -- out: for a moment the game's menu shows nothing on
+    local on = {}
+    for i, t in ipairs(tracking) do on[i], t.active = t.active, false end
+    enter(nil)
+    SlashCmdList.TRACKBYTARGET("info")
+    assert(logHas("dungeon, on leaving: left Ruins of Lordaeron, the way back waits"), said())
+    wait(2.2)
+    assert(state.sets == 0, "switched with nothing shown")
+    for i, t in ipairs(tracking) do t.active = on[i] end
+    fire("MINIMAP_UPDATE_TRACKING") -- the game shows it now
+    assert(active() == "Find Herbs", active())
+    wait(1.5)
+    assert(logHas("Back to Find Herbs."), said())
+    resetLog()
+    SlashCmdList.TRACKBYTARGET("info")
+    assert(logHas("dungeon, on leaving: left Ruins of Lordaeron: Find Herbs on"), said())
+end)
+
+test("dungeon: coming in, the game shows no gathering on after the loading screen: the way back is from before it",
+    function()
+        fire("PLAYER_LEAVING_WORLD") -- going in, Find Herbs on
+        local on = {}
+        for i, t in ipairs(tracking) do on[i], t.active = t.active, false end
+        enter(RUINS) -- after the loading screen: nothing shown on
+        for i, t in ipairs(tracking) do t.active = on[i] end
+        pickByHand("Track Undead")
+        enter(nil)
+        assert(active() == "Find Herbs", active())
+    end)
+
+test("dungeon: the game shows nothing on from the loading screen on: the way back is the gathering seen outside",
+    function()
+        useTimers()
+        load(nil) -- the menu is read each second from the login
+        pickByHand("Find Minerals")
+        wait(1)
+        -- from the loading screen's start the game shows nothing on
+        local on = {}
+        for i, t in ipairs(tracking) do on[i], t.active = t.active, false end
+        fire("PLAYER_LEAVING_WORLD")
+        enter(RUINS)
+        for i, t in ipairs(tracking) do t.active = on[i] end
+        wait(2.2)
+        pickByHand("Track Undead")
+        enter(nil)
+        wait(2.2)
+        assert(active() == "Find Minerals", active())
+    end)
+
+test("dungeon: a fight's creature tracking on as you go in: the way back is the gathering before the fight", function()
+    target({ type = "Beast", hostile = true }) -- Track Beasts on, Find Herbs before it
+    fire("PLAYER_LEAVING_WORLD")
+    enter(RUINS)
+    pickByHand("Track Undead")
+    enter(nil)
+    assert(active() == "Find Herbs", active())
+end)
+
+test("/autotrack info: after the login, a tracking picked by hand is listed as a change", function()
+    useTimers()
+    load(nil)
+    wait(1) -- the first look: Find Herbs on
+    pickByHand("Find Minerals")
+    SlashCmdList.TRACKBYTARGET("info")
+    assert(logHas("last tracking changes: Find Minerals (not this addon"), said())
+end)
+
+test("dungeon: leaving, the tracking menu not there yet: back when it is", function()
+    useTimers()
+    enter(RUINS)
+    pickByHand("Track Undead")
+    local menu = tracking
+    tracking = {}
+    enter(nil)
+    wait(2.2)
+    tracking = menu
+    fire("MINIMAP_UPDATE_TRACKING")
+    assert(active() == "Find Herbs", active())
+end)
+
+test("dungeon: leaving in a fight: back to gathering after it", function()
+    enter(RUINS)
+    pickByHand("Track Undead")
+    state.combat = true
+    enter(nil)
+    assert(active() == "Track Undead", active())
+    state.combat = false
+    fire("PLAYER_REGEN_ENABLED")
+    assert(active() == "Find Herbs", active())
+end)
+
+test("dungeon: leaving, the game takes the switch and does nothing: the addon says so", function()
+    enter(RUINS)
+    pickByHand("Track Undead")
+    state.ignore = true
+    enter(nil)
+    assert(logHas("Left Ruins of Lordaeron: the game didn't turn on Find Herbs."), said())
+    assert(not logHas("Back to Find Herbs."), said())
+end)
+
+test("/autotrack info: why leaving changed nothing", function()
+    enter(RUINS)
+    pickByHand("Track Undead")
+    pickByHand("Find Minerals")
+    enter(nil)
+    SlashCmdList.TRACKBYTARGET("info")
+    assert(logHas("dungeon, on leaving: left Ruins of Lordaeron: nothing to change back (Track Undead isn't on now)"),
+        said())
+end)
+
+test("dungeon: with the setting off nothing is remembered, turned on or changed back", function()
+    TrackByTargetDB.perDungeon = false
+    enter(RUINS)
+    pickByHand("Track Undead")
+    assert(next(TrackByTargetDB.dungeons) == nil)
+    TrackByTargetDB.dungeons[2999] = UNDEAD
+    enter(nil)
+    assert(active() == "Track Undead", active())
+    pickByHand("Find Herbs")
+    enter(RUINS)
+    assert(active() == "Find Herbs", active())
+end)
+
+test("dungeon: automatic off, or Improved Tracking not taken: its tracking doesn't go on", function()
+    TrackByTargetDB.dungeons[2999] = UNDEAD
+    TrackByTargetDB.auto = false
+    enter(RUINS)
+    assert(active() == "Find Herbs", active())
+    enter(nil)
+    TrackByTargetDB.auto = true
+    state.talentRank = 0
+    talentsChanged()
+    enter(RUINS)
+    assert(active() == "Find Herbs", active())
+end)
+
+test("dungeon: a battleground is no such place", function()
+    enter({ name = "Warsong Gulch", id = 489, type = "pvp" })
+    pickByHand("Track Humanoids")
+    assert(next(TrackByTargetDB.dungeons) == nil)
+end)
+
+test("dungeon: the hidden-type message says to pick a tracking; not where one is remembered", function()
+    state.secret = "Humanoid"
+    enter(RUINS)
+    target({ type = "Humanoid", hostile = true })
+    assert(logHas("Pick a tracking in the minimap's tracking menu"), said())
+    load(nil) -- a new session
+    TrackByTargetDB.dungeons[2999] = UNDEAD
+    enter(RUINS)
+    resetLog()
+    target({ type = "Humanoid", hostile = true })
+    assert(#printed == 0, said())
+end)
+
+-- the panel at the top of the screen that says to pick the tracking (nil: never made)
+local function reminderWin() return rawget(_G, "TrackByTargetReminder") end
+local function reminding() return reminderWin() ~= nil and reminderWin():IsShown() end
+
+test("dungeon reminder: nothing remembered there: a panel says to pick the tracking; gone once it is picked", function()
+    enter(RUINS)
+    assert(reminding(), "no reminder")
+    assert(shownText("Ruins of Lordaeron: pick the tracking yourself"), "no title")
+    assert(shownText("Open the minimap's tracking menu and turn on the one you want"), "no text")
+    pickByHand("Track Undead")
+    assert(not reminding(), "still shown after the pick")
+    assert(logHas("Ruins of Lordaeron: Track Undead remembered."), said())
+end)
+
+test("dungeon reminder: once a session for each place", function()
+    enter(RUINS)
+    reminderWin():Hide() -- Escape
+    enter(nil)
+    enter(RUINS)
+    assert(not reminding(), "again the same session")
+    enter(nil)
+    enter(HALL)
+    assert(reminding(), "not for another place")
+    load(TrackByTargetDB) -- a new session
+    enter(nil)
+    enter(RUINS)
+    assert(reminding(), "not in a new session")
+end)
+
+test("dungeon reminder: not where one is remembered, nor with chat messages, the setting or automatic off", function()
+    TrackByTargetDB.dungeons[2999] = UNDEAD
+    enter(RUINS)
+    enter(nil)
+    TrackByTargetDB.announce = false
+    enter(HALL)
+    enter(nil)
+    TrackByTargetDB.announce, TrackByTargetDB.perDungeon = true, false
+    enter(HALL)
+    enter(nil)
+    TrackByTargetDB.perDungeon, TrackByTargetDB.auto = true, false
+    enter(HALL)
+    enter(nil)
+    TrackByTargetDB.auto = true
+    state.talentRank = 0 -- a hunter without Improved Tracking: nothing would switch
+    talentsChanged()
+    enter(HALL)
+    assert(reminderWin() == nil, "a reminder")
+end)
+
+test("dungeon reminder: not for a character with no creature tracking to pick", function()
+    for _, name in ipairs({ "Track Beasts", "Track Humanoids", "Track Undead" }) do without(name) end
+    enter(RUINS)
+    assert(reminderWin() == nil, "a reminder")
+end)
+
+test("dungeon reminder: a moment after the loading screen; gone after 20 seconds, and on leaving", function()
+    useTimers()
+    enter(RUINS)
+    assert(not reminding(), "during the loading screen")
+    wait(3)
+    assert(reminding(), "no reminder")
+    wait(20)
+    assert(not reminding(), "still there after 20 seconds")
+    enter(HALL)
+    wait(3)
+    assert(reminding(), "no reminder in the next place")
+    enter(nil)
+    assert(not reminding(), "still there outside")
+    wait(20) -- the first show's timer: nothing to hide
+end)
+
+test("dungeon reminder: the tracking menu not there yet: once more a little later", function()
+    useTimers()
+    local menu = tracking
+    tracking = {}
+    enter(RUINS)
+    wait(3)
+    assert(not reminding(), "with no menu")
+    tracking = menu
+    wait(3)
+    assert(reminding(), "not when the menu is there")
+end)
+
+test("/autotrack forget: the place's tracking is forgotten", function()
+    SlashCmdList.TRACKBYTARGET("forget")
+    assert(logHas("Not in a dungeon or raid"), said())
+    enter(RUINS)
+    SlashCmdList.TRACKBYTARGET("forget")
+    assert(logHas("Nothing is remembered for Ruins of Lordaeron."), said())
+    pickByHand("Track Undead")
+    SlashCmdList.TRACKBYTARGET("forget")
+    assert(logHas("Ruins of Lordaeron: forgotten."), said())
+    assert(TrackByTargetDB.dungeons[2999] == nil)
+end)
+
+test("window and /autotrack info: the place, its tracking and how many are remembered", function()
+    SlashCmdList.TRACKBYTARGET("")
+    assert(shownText("In dungeons and raids: the tracking you used there   |cff8c8c8c0 places remembered"),
+        "no dungeon line")
+    enter(RUINS)
+    assert(shownText("here: none yet"), "no 'none yet'")
+    pickByHand("Track Undead")
+    assert(shownText("here: Track Undead"), "no 'here: Track Undead'")
+    SlashCmdList.TRACKBYTARGET("info")
+    assert(logHas("dungeon: Ruins of Lordaeron (map 2999, entrance unknown): remembered Track Undead; "
+        .. "1 place(s) remembered"), said())
+    click(check("In dungeons and raids"))
+    assert(TrackByTargetDB.perDungeon == false)
+end)
+
+------------------------------------------------------------------------------------------------ Feign Death
+test("Feign Death ends the fight: the way back waits until you stand up", function()
+    target({ type = "Beast", hostile = true })
+    assert(active() == "Track Beasts", active())
+    state.combat = true
+    state.target.dead = true
+    state.feign = true
+    state.combat = false
+    fire("PLAYER_REGEN_ENABLED")
+    assert(active() == "Track Beasts" and state.sets == 1, active())
+    fire("UNIT_AURA", "target") -- another unit's auras: still waiting
+    assert(active() == "Track Beasts", active())
+    standUp()
+    assert(active() == "Find Herbs", active())
+end)
+
+test("Feign Death: a new target gets its tracking only when you stand up", function()
+    state.feign = true
+    target({ type = "Beast", hostile = true })
+    assert(active() == "Find Herbs" and state.sets == 0, active())
+    standUp()
+    assert(active() == "Track Beasts", active())
+end)
+
+test("Feign Death: Track target now says why and changes nothing; /autotrack info says it waits", function()
+    state.feign = true
+    target({ type = "Humanoid", hostile = false })
+    TrackByTarget_Now()
+    assert(logHas("Not during Feign Death: a tracking change would end it."), said())
+    assert(state.sets == 0)
+    state.target = { type = "Beast", hostile = true }
+    SlashCmdList.TRACKBYTARGET("info")
+    assert(logHas("automatic switching now: nothing now - it waits until Feign Death ends."), said())
+end)
+
+test("Feign Death: no aura change means nothing to do", function()
+    fire("UNIT_AURA", "player")
+    assert(state.sets == 0)
+end)
+
+test("Feign Death in a dungeon: its tracking goes on when you stand up", function()
+    TrackByTargetDB.dungeons[2999] = UNDEAD
+    state.combat = true
+    enter(RUINS)
+    state.feign = true
+    state.combat = false
+    fire("PLAYER_REGEN_ENABLED")
+    assert(active() == "Find Herbs" and state.sets == 0, active())
+    standUp()
+    assert(active() == "Track Undead", active())
+end)
+
+------------------------------------------------------------------------------------------------ dead
+test("dungeon: a ghost gets no switch; alive again, the place's tracking goes on", function()
+    TrackByTargetDB.dungeons[2999] = UNDEAD
+    state.playerDead = true
+    enter(RUINS)
+    fire("PLAYER_ALIVE") -- the release: still a ghost
+    assert(active() == "Find Herbs" and state.sets == 0, active())
+    state.playerDead = false
+    fire("PLAYER_UNGHOST")
+    assert(active() == "Track Undead", active())
+end)
+
+test("dungeon: died, ran back in as a ghost: leaving goes back to the gathering from the first time in", function()
+    enter(RUINS)
+    pickByHand("Track Undead")
+    state.sets = 0
+    state.playerDead = true
+    fire("PLAYER_ALIVE") -- released
+    enter(nil) -- the graveyard outside: no going back as a ghost
+    assert(active() == "Track Undead" and state.sets == 0, active())
+    enter(RUINS) -- the ghost runs back in
+    state.playerDead = false
+    fire("PLAYER_UNGHOST")
+    assert(active() == "Track Undead" and state.sets == 0, active())
+    enter(nil)
+    assert(active() == "Find Herbs", active())
+end)
+
+test("dungeon: died and came alive outside (spirit healer): the way back goes then", function()
+    enter(RUINS)
+    pickByHand("Track Undead")
+    state.playerDead = true
+    enter(nil)
+    fire("PLAYER_ALIVE")
+    assert(active() == "Track Undead", active())
+    state.playerDead = false
+    fire("PLAYER_UNGHOST")
+    assert(active() == "Find Herbs", active())
+    assert(logHas("Back to Find Herbs."), said())
+    state.sets = 0
+    fire("PLAYER_ALIVE") -- once only
+    assert(state.sets == 0)
+end)
+
+test("/autotrack info: the addon's last changes and why", function()
+    SlashCmdList.TRACKBYTARGET("info")
+    assert(logHas("last tracking changes: none"), said())
+    target({ type = "Beast", hostile = true })
+    target(nil)
+    TrackByTargetDB.dungeons[2999] = UNDEAD
+    enter(RUINS)
+    resetLog()
+    SlashCmdList.TRACKBYTARGET("info")
+    assert(logHas("Track Beasts (target: Beast); Find Herbs (after the fight); "
+        .. "Track Undead (came into Ruins of Lordaeron)"), said())
+end)
+
+test("/autotrack info: a tracking that came on not by the addon is listed so", function()
+    pickByHand("Find Minerals") -- the first look: only notes what is on
+    target({ type = "Beast", hostile = true })
+    pickByHand("Track Humanoids")
+    SlashCmdList.TRACKBYTARGET("info")
+    assert(logHas("last tracking changes: Track Beasts (target: Beast); "
+        .. "Track Humanoids (not this addon: by hand, another addon or the game)"), said())
+end)
+
+------------------------------------------------------------------------------------------------ other addons
+local SENTENCED_HINT = "TheSentenced's |cffffffffAutomatyczne tropienie|r is on"
+
+test("TheSentenced turning gathering back on: said once a session, after a switch; /autotrack info says it", function()
+    state.addons = { TheSentenced = true }
+    rawset(_G, "TheSentencedDB", { gatherTracking = {} }) -- never turned off: on
+    SlashCmdList.TRACKBYTARGET("info")
+    assert(not logHas(SENTENCED_HINT), said()) -- not before a switch
+    assert(logHas("other addons: TheSentenced turns gathering back on every 15 s"), said())
+    target({ type = "Beast", hostile = true })
+    assert(logHas("Track Beasts (Beast).") and logHas(SENTENCED_HINT), said())
+    assert(logHas("/ts ustawienia|r, Mapa."), said())
+    resetLog()
+    target({ type = "Undead", hostile = true })
+    assert(not logHas(SENTENCED_HINT), said())
+    rawset(_G, "TheSentencedDB", nil)
+end)
+
+test("TheSentenced in a dungeon: said when you pick a tracking there, and when the place's goes on", function()
+    state.addons = { TheSentenced = true }
+    rawset(_G, "TheSentencedDB", {}) -- set up, its tracking settings not made yet: on
+    enter(RUINS)
+    pickByHand("Track Undead")
+    assert(logHas("Track Undead remembered.") and logHas(SENTENCED_HINT), said())
+    load(TrackByTargetDB) -- a new session, out in the world with gathering on
+    enter(nil)
+    pickByHand("Find Herbs")
+    resetLog()
+    enter(RUINS)
+    assert(logHas("as last time here.") and logHas(SENTENCED_HINT), said())
+    rawset(_G, "TheSentencedDB", nil)
+end)
+
+test("TheSentenced with Automatyczne tropienie off, not loaded, or leaving it to Paladin Pulse: no warning", function()
+    rawset(_G, "TheSentencedDB", { gatherTracking = { enabled = false } })
+    state.addons = { TheSentenced = true }
+    target({ type = "Beast", hostile = true })
+    rawset(_G, "TheSentencedDB", { gatherTracking = {} })
+    state.addons = {} -- its saved settings, but not loaded
+    target({ type = "Undead", hostile = true })
+    state.addons = { TheSentenced = true, PaladinPulse = true }
+    target({ type = "Humanoid", hostile = true })
+    assert(not logHas("Automatyczne"), said())
+    SlashCmdList.TRACKBYTARGET("info")
+    assert(logHas("other addons: none known that turn gathering back on"), said())
+    rawset(_G, "TheSentencedDB", nil)
+end)
+
+test("TheSentenced warning: not with chat messages off", function()
+    state.addons = { TheSentenced = true }
+    rawset(_G, "TheSentencedDB", {})
+    TrackByTargetDB.announce = false
+    target({ type = "Beast", hostile = true })
+    assert(#printed == 0, said())
+    rawset(_G, "TheSentencedDB", nil)
 end)
 
 test("game refuses the change: message instead of a Lua error", function()
@@ -534,6 +1315,46 @@ test("hunter without Improved Tracking: no automatic switching, /autotrack now s
     assert(active() == "Track Beasts", active())
 end)
 
+test("the talent twice in the tree, the first copy empty: the taken one counts", function()
+    state.talentRank = 0
+    state.dupRank = 3
+    talentsChanged()
+    target({ type = "Beast", hostile = true })
+    assert(active() == "Track Beasts", active())
+    SlashCmdList.TRACKBYTARGET("info")
+    assert(logHas("Improved Tracking: yes (2 talent nodes with spell 24293, config 1):"), table.concat(printed, " | "))
+    assert(logHas("  node 101: ranksPurchased 0") and logHas("  node 102: ranksPurchased 3"),
+        table.concat(printed, " | "))
+end)
+
+test("the talent twice in the tree, both empty: not taken", function()
+    state.talentRank = 0
+    state.dupRank = 0
+    talentsChanged()
+    target({ type = "Beast", hostile = true })
+    assert(state.sets == 0)
+end)
+
+test("the talent check stops a switch: one chat message a session, why", function()
+    state.talentRank = 0
+    talentsChanged()
+    target({ type = "Beast", hostile = true })
+    assert(logHas("No switch: Improved Tracking isn't taken"), table.concat(printed, " | "))
+    resetLog()
+    target({ type = "Humanoid", hostile = true })
+    assert(#printed == 0, "said it twice: " .. table.concat(printed, " | "))
+end)
+
+test("the talent message: not on a friendly target, not with chat messages off", function()
+    state.talentRank = 0
+    talentsChanged()
+    target({ type = "Humanoid", hostile = false })
+    assert(#printed == 0, table.concat(printed, " | "))
+    TrackByTargetDB.announce = false
+    target({ type = "Beast", hostile = true })
+    assert(#printed == 0, table.concat(printed, " | "))
+end)
+
 test("learning Improved Tracking turns automatic switching on", function()
     state.talentRank = 0
     talentsChanged()
@@ -665,9 +1486,81 @@ end)
 test("/autotrack opens the window, a second time closes it; Escape closes it", function()
     SlashCmdList.TRACKBYTARGET("")
     assert(win() and win():IsShown(), "window not shown")
-    assert(UISpecialFrames[1] == "TrackByTargetFrame")
+    local escapes = false
+    for _, name in ipairs(UISpecialFrames) do if name == "TrackByTargetFrame" then escapes = true end end
+    assert(escapes, "Escape doesn't close it")
     SlashCmdList.TRACKBYTARGET("")
     assert(not win():IsShown())
+end)
+
+------------------------------------------------------------------------------------------------ welcome
+local function welcomeWin() return rawget(_G, "TrackByTargetWelcome") end
+-- the button of the welcome window or the settings window with this text
+local function button(text)
+    for _, f in ipairs(frames) do
+        if f.kind == "Button" and f.text == text then return f end
+    end
+    error("no button: " .. text)
+end
+
+test("first login: the welcome window says what the addon does; once, not again next session", function()
+    assert(welcomeWin() and welcomeWin():IsShown(), "no welcome window")
+    assert(shownText("TARGET AN ENEMY") and shownText("AFTER THE FIGHT") and shownText("HOW TO USE IT"),
+        "a part is missing")
+    -- the dungeons: what you must do, in steps
+    assert(shownText("IN DUNGEONS AND RAIDS YOU PICK THE TRACKING, ONCE"), "no dungeon part")
+    assert(shownText("1.|r  |cffffffffInside, open the minimap's tracking menu and turn on the tracking you want")
+        and shownText("Each time you come in, it goes on by itself.") and shownText("pick once in each wing"),
+        "the dungeon steps are missing")
+    assert(TrackByTargetDB.welcome == 1)
+    assert(#printed == 0, said()) -- a window, not chat
+    load(TrackByTargetDB) -- the next session
+    assert(welcomeWin() == nil, "shown again")
+end)
+
+test("welcome: saved settings from before it (1.1) get it once too", function()
+    load({ auto = true, after = "before" })
+    assert(welcomeWin() and welcomeWin():IsShown(), "no welcome window")
+end)
+
+test("welcome: a moment after the login, and not in a fight", function()
+    useTimers()
+    state.combat = true
+    load(nil)
+    assert(welcomeWin() == nil, "at once")
+    wait(3)
+    assert(welcomeWin() == nil, "in the fight")
+    state.combat = false
+    fire("PLAYER_REGEN_ENABLED")
+    assert(welcomeWin() and welcomeWin():IsShown(), "not after the fight")
+end)
+
+test("welcome: Got it closes it, Settings opens the settings; /autotrack welcome and How it works open it again", function()
+    click(button("Got it"))
+    assert(not welcomeWin():IsShown())
+    SlashCmdList.TRACKBYTARGET("welcome")
+    assert(welcomeWin():IsShown())
+    click(button("Settings"))
+    assert(not welcomeWin():IsShown() and win():IsShown())
+    click(button("How it works"))
+    assert(welcomeWin():IsShown())
+    SlashCmdList.TRACKBYTARGET("help")
+    assert(logHas("/autotrack welcome - what the addon does and how to use it"), said())
+end)
+
+test("welcome: says what stops the addon for this character (automatic off, the talent, TheSentenced)", function()
+    assert(not shownText("Improved Tracking isn't taken") and not shownText("Automatyczne"), "a note with nothing wrong")
+    state.talentRank = 0
+    talentsChanged()
+    state.addons = { TheSentenced = true }
+    rawset(_G, "TheSentencedDB", {})
+    SlashCmdList.TRACKBYTARGET("welcome")
+    assert(shownText("Improved Tracking isn't taken: automatic switching waits for it."), "no talent note")
+    assert(shownText("TheSentenced's |cffffffffAutomatyczne tropienie|r is on"), "no TheSentenced note")
+    TrackByTargetDB.auto = false
+    SlashCmdList.TRACKBYTARGET("welcome")
+    assert(shownText("Automatic switching is off"), "no automatic note")
+    rawset(_G, "TheSentencedDB", nil)
 end)
 
 test("the window shows the tracking, the target and the way back", function()
@@ -699,14 +1592,69 @@ end)
 
 test("/autotrack info prints the talent node and the trackings that are on", function()
     SlashCmdList.TRACKBYTARGET("info")
-    assert(logHas("Improved Tracking: yes (talent node 101 in config 1: ranksPurchased 5, activeRank nil, "
-        .. "currentRank nil, maxRanks 5)."), table.concat(printed, " | "))
+    assert(logHas("Improved Tracking: yes (1 talent node with spell 24293, config 1):"), table.concat(printed, " | "))
+    assert(logHas("  node 101: ranksPurchased 5, activeRank nil, currentRank nil, maxRanks 5, isVisible nil"),
+        table.concat(printed, " | "))
     assert(logHas("on: Find Herbs (type spell, subType 1, spell 2383)"), table.concat(printed, " | "))
     assert(logHas("on: Mailbox (type other, subType 2, spell nil) - not listed"), table.concat(printed, " | "))
     state.talentRank = nil
     resetLog()
     SlashCmdList.TRACKBYTARGET("info")
     assert(logHas("Improved Tracking: unknown (no talent node with spell 24293)."), table.concat(printed, " | "))
+end)
+
+test("/autotrack info says what the game shows of the target and what switching does now", function()
+    local function info()
+        resetLog()
+        SlashCmdList.TRACKBYTARGET("info")
+        return table.concat(printed, " | ")
+    end
+    local log = info()
+    assert(logHas("target: none"), log)
+    assert(logHas("automatic switching now: nothing - no living enemy in target"), log)
+    state.target = { type = "Beast", hostile = true } -- no event: the switch hasn't happened yet
+    log = info()
+    assert(logHas("target: type Beast (id 1), dead false, enemy true; you: in combat false"), log)
+    assert(logHas("automatic switching now: turns on Track Beasts."), log)
+    state.combat = true
+    log = info()
+    assert(logHas("you: in combat true"), log)
+    assert(logHas("automatic switching now: nothing now - in combat it waits until the fight is over."), log)
+    state.combat = false
+    fire("PLAYER_TARGET_CHANGED")
+    log = info()
+    assert(logHas("automatic switching now: nothing - Track Beasts is already active."), log)
+    state.target = { type = "Critter", hostile = true }
+    log = info()
+    assert(logHas("automatic switching now: nothing - No tracking for creature type: Critter."), log)
+    state.talentRank = 0
+    talentsChanged()
+    log = info()
+    assert(logHas("automatic switching now: nothing - it waits for the Improved Tracking talent."), log)
+end)
+
+test("/autotrack info: where the type is hidden it says so; the probes of 1.2.0's testing are gone", function()
+    state.secret = "Humanoid"
+    state.target = { type = "Humanoid", hostile = true }
+    SlashCmdList.TRACKBYTARGET("info")
+    assert(logHas("target: type hidden (id 7)"), said())
+    assert(not logHas("other sources") and not logHas("tooltip lines") and not logHas("part: "), said())
+end)
+
+test("the game hides whether the target is a living enemy: nothing changes, not even the way back", function()
+    target({ type = "Beast", hostile = true })
+    assert(active() == "Track Beasts", active())
+    state.secret = true -- UnitExists, UnitCanAttack, UnitIsDead: hidden
+    target({ type = "Beast", hostile = true, dead = true })
+    assert(active() == "Track Beasts", active())
+    resetLog()
+    SlashCmdList.TRACKBYTARGET("info")
+    local log = table.concat(printed, " | ")
+    assert(logHas("target: type Beast (id 1), dead hidden, enemy hidden"), log)
+    assert(logHas("automatic switching now: nothing - the game hides whether the target is a living enemy."), log)
+    state.secret = nil
+    fire("PLAYER_TARGET_CHANGED")
+    assert(active() == "Find Herbs", active())
 end)
 
 test("window: the Humanoid check box turns automatic Track Humanoids off", function()

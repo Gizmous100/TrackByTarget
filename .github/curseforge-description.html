@@ -2,6 +2,7 @@
 <p>Target a beast and Track Beasts goes on. Target a humanoid and it's Track Humanoids. When the fight is over, you are back on Find Herbs or Find Minerals.</p>
 <p><strong>Track By Target</strong> turns on the tracking for your target's creature type, and after the fight goes back to your gathering.</p>
 <p>Type <code>/autotrack</code> or click the minimap button.</p>
+<p><strong>&#9888; In dungeons and raids you pick the tracking yourself, once.</strong> There the game hides the target's type from addons. The three steps are under <em>Dungeons and raids</em> below.</p>
 
 <h2>How it works</h2>
 <ul>
@@ -15,7 +16,18 @@
 </li>
 <li><strong>A friendly or dead target changes nothing.</strong> Talking to a quest giver keeps your tracking.</li>
 <li><strong>In combat</strong> the game doesn't let addons change the tracking. Track By Target waits until the fight is over.</li>
+<li><strong>Feign Death</strong> is never broken by the addon. A tracking change casts a spell, which would end it. While you feign death nothing is changed, also not the way back after the fight. It catches up when you stand up.</li>
 </ul>
+
+<h2>Dungeons and raids: you pick the tracking, once</h2>
+<p>Inside, the game hides every target's creature type from addons, so no addon can switch by target there. Instead:</p>
+<ol>
+<li><strong>Inside, open the minimap's tracking menu and turn on the tracking you want</strong> (Track Undead, Track Humanoids...). In a place with nothing remembered yet, a panel at the top of the screen reminds you.</li>
+<li>Track By Target remembers it for that dungeon or raid. <strong>Each time you come in, it goes on by itself</strong> (if you come in fighting, after the fight).</li>
+<li>When you leave, it goes back as after a fight (below). A gathering you turned on inside stays.</li>
+</ol>
+<p><strong>A dungeon with wings</strong> (Dire Maul, Scarlet Monastery): pick once in each wing. Each entrance keeps its own tracking, known by where you went in.</p>
+<p><code>/autotrack forget</code> forgets the tracking of the place you are in.</p>
 
 <h2>After the fight</h2>
 <p>With no living enemy in target and out of combat, it goes back, as you choose:</p>
@@ -31,13 +43,14 @@
 
 <h2>The window</h2>
 <ul>
-<li><strong>Switching:</strong> automatic switching, the Improved Tracking check, chat messages, the minimap button.</li>
+<li><strong>Switching:</strong> automatic switching, the Improved Tracking check, the dungeons' own tracking, chat messages, the minimap button.</li>
 <li><strong>Creature types:</strong> which tracking it may turn on by itself. A green name: your character knows that tracking. A gray one: it doesn't.</li>
 <li><strong>After the fight:</strong> stay, back to the gathering from before, Find Herbs, or Find Minerals.</li>
 <li><strong>Track target now:</strong> the tracking for your target's type right away, friendly and dead targets too. Also a key binding: <em>Options &gt; Keybindings &gt; AddOns</em>.</li>
 </ul>
 <p>At the top it shows whether automatic switching runs, the tracking that is on, your target, and where it goes back after this fight.</p>
 <p><strong>The minimap button:</strong> left-click opens the window, right-click turns automatic switching on or off, drag moves it round the map. Its icon is gray while automatic switching doesn't run.</p>
+<p><strong>The welcome window</strong> opens once, after the first login with the addon. It says what the addon does and how to use it, and what stops it for your character, if anything does. <code>/autotrack welcome</code> opens it again.</p>
 
 <h2>Commands</h2>
 <table>
@@ -51,7 +64,9 @@
 <tr><td><code>/autotrack msg</code></td><td>chat messages on tracking changes on or off</td></tr>
 <tr><td><code>/autotrack minimap</code></td><td>minimap button on or off</td></tr>
 <tr><td><code>/autotrack talent</code></td><td>hunters: switch only with Improved Tracking, on or off</td></tr>
-<tr><td><code>/autotrack info</code></td><td>what the addon reads: the talent and the trackings that are on</td></tr>
+<tr><td><code>/autotrack forget</code></td><td>in a dungeon or raid: forget the tracking remembered for it</td></tr>
+<tr><td><code>/autotrack info</code></td><td>what the addon reads: the talent, the trackings that are on, the dungeon, the target</td></tr>
+<tr><td><code>/autotrack welcome</code></td><td>what the addon does and how to use it</td></tr>
 <tr><td><code>/autotrack help</code></td><td>list the commands</td></tr>
 </tbody>
 </table>

@@ -1,5 +1,18 @@
 # Track By Target
 
+## 1.2.0
+
+- **Dungeons and raids: each place has its own tracking.** There the game hides the target's creature type from addons, so no addon can switch by target. Turn on a creature tracking in the minimap's menu inside a dungeon or raid: the addon remembers it and turns it on each time you come in. When you leave, it goes back as after a fight, to the gathering that was on as you went in. Both ways it waits a moment after the loading screen, since right after it the game may not show or cast a tracking yet. It also waits for a fight to end. A check box in the window turns this off; `/autotrack forget` forgets the place's tracking. A dungeon with wings (Dire Maul, Scarlet Monastery) keeps one for each entrance, known by where you stood outside as you went in.
+- **Feign Death is never broken.** Feign Death ends the fight, and the addon used to go back to gathering right then: the tracking spell ended Feign Death. Now, while you feign death, it changes nothing and catches up when you stand up. **Track target now** says why it waits.
+- **Dying in a dungeon.** A ghost can't cast a tracking, so the addon waits until you are alive again. If you run back in, the place's tracking stays. If you are resurrected outside, it goes back to gathering then.
+- **A reminder in each new dungeon.** If you come into a dungeon or raid with nothing remembered for it, a panel at the top of the screen says to pick the tracking in the minimap's menu. It shows once a session for each place. It goes when you pick one, when you leave, after 20 seconds, or with Escape. Clicks go through it. With chat messages off it doesn't show.
+- **A welcome window.** It opens once, a few seconds after the first login with the addon (or after updating from 1.1), never during a fight. It says what the addon does and how to use it. Dungeons and raids, where you pick the tracking yourself, get an orange card with the steps. It also says what stops the addon for this character, if anything does: automatic switching off, Improved Tracking not taken, or TheSentenced. **How it works** in the settings window, or `/autotrack welcome`, opens it again.
+- **A warning about TheSentenced.** The guild addon TheSentenced, with its *Automatyczne tropienie* on, turns Find Minerals or Find Herbs back on every 15 seconds and after each fight, over any other tracking. After the first switch it would undo, the addon says so once a session and where to turn it off. `/autotrack info` shows it too.
+- **Dungeons: no more silence.** When the game hides a target's type and nothing is remembered for the place, the addon says so once a session and what to do. The window shows "type hidden by the game".
+- **Improved Tracking is read from every talent node that has it.** An empty copy of the node no longer reads as "not taken". When the talent check stops a switch, the addon says so once a session.
+- **`/autotrack info` shows your target** (type, dead, enemy, in combat) and what automatic switching would do now, and why. It also lists the last eight tracking changes with the time. The addon's own changes come with the reason. A tracking that came on any other way (by hand, from another addon, or from the game) is marked as not the addon's. For dungeons it shows what coming in and leaving did, or why they did nothing.
+- **A target the game hides** (whether it's alive or an enemy) no longer sends the tracking back to gathering.
+
 ## 1.1.1
 
 - **Now on CurseForge.** Install and update it with the CurseForge app: pick your *WoW Forever* installation first. The addon itself is the same as in 1.1.0.
