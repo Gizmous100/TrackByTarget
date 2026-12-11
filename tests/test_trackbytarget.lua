@@ -67,6 +67,11 @@ function Obj:GetCenter() return 500, 400 end
 function Obj:GetEffectiveScale() return 1 end
 function Obj:GetParent() return self.parent end
 function Obj:SetPoint(...) self.point = { ... } end
+function Obj:GetPoint()
+    if self.point then return unpack(self.point) end
+end
+function Obj:SetTexture(t) self.texture = t end
+function Obj:IsMouseOver() return self.mouseOver == true end
 function Obj:CreateFontString() return newObj(self) end
 function Obj:CreateTexture() return newObj(self) end
 function Obj:SetDesaturated(v) self.desaturated = v end
@@ -127,11 +132,11 @@ local tracking
 
 local function resetTracking()
     tracking = {
-        { name = "Find Herbs", spellID = 2383, active = true },
+        { name = "Find Herbs", spellID = 2383, active = true, icon = 133939 },
         { name = "Find Minerals", spellID = 2580, active = false },
         { name = "Track Beasts", spellID = 1494, active = false },
         { name = "Track Humanoids", spellID = 19883, active = false },
-        { name = "Track Undead", spellID = 19884, active = false },
+        { name = "Track Undead", spellID = 19884, active = false, icon = 136142 },
         { name = "Track Hidden", spellID = 19885, active = false },
         { name = "Track Mechanicals", spellID = 999999, active = false }, -- unknown ID: matched by name
         -- the town's and the map's trackings: type "other", some of them on (as in the game)
@@ -161,7 +166,8 @@ C_Minimap = {
         local t = tracking[i]
         if not t then return nil end
         local kind = not state.noType and (t.other and "other" or "spell") or nil
-        return { name = t.name, spellID = t.spellID, active = t.active, type = kind, subType = t.other and 2 or 1 }
+        return { name = t.name, spellID = t.spellID, active = t.active, type = kind, subType = t.other and 2 or 1,
+            textureFileID = t.icon }
     end,
     -- one tracking at a time, as in Classic
     SetTracking = function(i, on)
@@ -256,6 +262,9 @@ local realTraits = {
 C_Traits = realTraits
 C_ClassTalents = { GetActiveConfigID = function() return 1 end }
 function UnitClass() return "Hunter", state.class end
+-- who you play (state.name: another character of the account)
+function UnitName(u) if u == "player" then return state.name or "Tester" end end
+function GetRealmName() return "Forever" end
 
 -- The other addons loaded (state.addons: name = true), their saved settings in their own globals.
 C_AddOns = { IsAddOnLoaded = function(name) return state.addons ~= nil and state.addons[name] == true, true end }
@@ -264,6 +273,7 @@ C_AddOns = { IsAddOnLoaded = function(name) return state.addons ~= nil and state
 local function talentsChanged() fire("TRAIT_CONFIG_UPDATED") end
 
 function InCombatLockdown() return state.combat end
+function IsShiftKeyDown() return state.shift == true end
 -- The fake world has a single unit besides the player: "target".
 local function unitData(u)
     if u == "target" then return state.target end
@@ -327,7 +337,9 @@ local function load(savedDB)
     UISpecialFrames = {}
     -- each load must define them again
     for _, g in ipairs({ "TrackByTarget_Now", "TrackByTarget_OnCompartmentClick", "TrackByTargetFrame",
-        "TrackByTargetMinimapButton", "TrackByTargetWelcome", "TrackByTargetReminder" }) do rawset(_G, g, nil) end
+        "TrackByTargetMinimapButton", "TrackByTargetWelcome", "TrackByTargetReminder", "TrackByTargetFloat" }) do
+        rawset(_G, g, nil)
+    end
     local ns = {}
     for _, file in ipairs(FILES) do assert(loadfile(addonDir .. "/" .. file))("TrackByTarget", ns) end
     fire("ADDON_LOADED", "SomeOtherAddon")
@@ -507,6 +519,19 @@ test("dungeon: the creature tracking you turn on there is remembered and goes on
     enter(RUINS)
     assert(active() == "Track Undead", active())
     assert(logHas("Ruins of Lordaeron: Track Undead, as last time here."), said())
+end)
+
+test("dungeon: came in with no gathering on: leaving goes back to the last one this character used", function()
+    pickByHand("Find Minerals")
+    pickByHand("Track Humanoids") -- still on from somewhere else as you go in
+    enter(RUINS)
+    pickByHand("Track Undead")
+    enter(nil)
+    assert(active() == "Find Minerals", active())
+    assert(logHas("Back to Find Minerals."), said())
+    SlashCmdList.TRACKBYTARGET("info")
+    assert(logHas("left Ruins of Lordaeron: Find Minerals on (none was on as you came in: the last one you used)"),
+        said())
 end)
 
 test("dungeon: switching by hand again updates it without a message (a mixed dungeon)", function()
@@ -1262,8 +1287,32 @@ test("'Find Minerals': goes there whatever was on before", function()
     assert(active() == "Find Minerals", active())
 end)
 
-test("'before' with no gathering on before: the creature tracking stays", function()
+test("'before' with no gathering on before: back to the last one this character used", function()
+    pickByHand("Find Minerals")
+    pickByHand("Track Undead") -- your pick: no gathering on as the fight begins
+    target({ type = "Beast", hostile = true })
+    assert(active() == "Track Beasts", active())
+    killTarget()
+    target(nil)
+    assert(active() == "Find Minerals", active())
+    SlashCmdList.TRACKBYTARGET("info")
+    assert(logHas("last gathering used (the way back when none is on): Find Minerals"), said())
+end)
+
+test("'before' with no gathering on before and none used by this character: the creature tracking stays", function()
+    -- Tester had Find Herbs on (from the login); Alt, another character of the account, never had a gathering on
+    state.name = "Alt"
     tracking[indexOf("Find Herbs")].active = false
+    load(TrackByTargetDB)
+    target({ type = "Beast", hostile = true })
+    target(nil)
+    assert(active() == "Track Beasts", active())
+    assert(TrackByTargetDB.lastGather["Tester-Forever"] == "herbs" and TrackByTargetDB.lastGather["Alt-Forever"] == nil)
+end)
+
+test("'before': a last gathering this character no longer has in the menu isn't the way back", function()
+    tracking[indexOf("Find Herbs")].active = false
+    load({ lastGather = { ["Tester-Forever"] = "treasure" } }) -- Find Treasure: not in this menu
     target({ type = "Beast", hostile = true })
     target(nil)
     assert(active() == "Track Beasts", active())
@@ -1480,6 +1529,236 @@ end)
 test("key binding and slash commands have names", function()
     assert(BINDING_HEADER_TRACKBYTARGET and BINDING_NAME_TRACKBYTARGET_NOW)
     assert(SLASH_TRACKBYTARGET1 == "/autotrack" and SLASH_TRACKBYTARGET2 == "/atrack")
+end)
+
+------------------------------------------------------------------------------------------------ floating button
+local function floatBtn() return rawget(_G, "TrackByTargetFloat") end
+-- the mouse on the floating button: its plus opens; the arms shown, by their tracking's name
+local function hover()
+    local f = floatBtn()
+    assert(f:IsShown(), "the floating button isn't shown")
+    f.scripts.OnEnter(f)
+    local out = {}
+    for _, a in ipairs(f.arms) do
+        if a:IsShown() then out[a.entry.name] = a end
+    end
+    return out
+end
+-- a click on a tracking of the plus
+local function pick(name)
+    local a = hover()[name]
+    assert(a, "no arm: " .. name)
+    a.scripts.OnClick(a, "LeftButton")
+end
+local function tipHas(text)
+    for _, line in ipairs(GameTooltip.lines) do
+        if line:find(text, 1, true) then return true end
+    end
+    return false
+end
+-- the setting "outside dungeons and raids too" on, from the login: for the tests in the open world
+local function everywhere() load({ floatEverywhere = true }) end
+
+test("floating button: by default only in dungeons and raids: hidden outside, shown inside", function()
+    local f = floatBtn()
+    assert(f and not f:IsShown(), "shown outside")
+    enter(RUINS)
+    assert(f:IsShown(), "not shown in the dungeon")
+    enter(nil)
+    assert(not f:IsShown(), "still shown after leaving")
+end)
+
+test("floating button: outside too: shown from the login, its icon the tracking on, at its first place", function()
+    everywhere()
+    local f = floatBtn()
+    assert(f and f:IsShown(), "no floating button")
+    assert(f.icon.texture == 133939, tostring(f.icon.texture)) -- Find Herbs
+    local p = f.point -- the middle, a little under the character: away from the quest tracker on the right
+    assert(p[1] == "CENTER" and p[2] == UIParent and p[3] == "CENTER" and p[4] == 0 and p[5] < 0,
+        "not at its first place")
+end)
+
+test("floating button: the window's check box shows it outside dungeons and raids too, and hides it again", function()
+    SlashCmdList.TRACKBYTARGET("")
+    click(check("Outside dungeons and raids too"))
+    assert(floatBtn():IsShown() and TrackByTargetDB.floatEverywhere == true)
+    click(check("Outside dungeons and raids too"))
+    assert(not floatBtn():IsShown() and TrackByTargetDB.floatEverywhere == false)
+end)
+
+test("floating button: hover opens a plus of the trackings: gathering on the left, the rest round it", function()
+    everywhere()
+    local arms = hover()
+    local names = {}
+    for name in pairs(arms) do names[#names + 1] = name end
+    table.sort(names)
+    -- not the town's or the map's (Flight Master, Mailbox, Track Quest POIs)
+    assert(table.concat(names, ", ") == "Find Herbs, Find Minerals, Track Beasts, Track Hidden, Track Humanoids, "
+        .. "Track Mechanicals, Track Undead", table.concat(names, ", "))
+    local function at(name)
+        local p = arms[name].point
+        return p[4], p[5]
+    end
+    local x, y = at("Find Herbs")
+    assert(x < 0 and y == 0, "Find Herbs not on the left arm")
+    assert(at("Find Minerals") < x, "Find Minerals not further out on the left arm")
+    -- the creature types in the window's order, round the other arms: up, right, down, then up again
+    x, y = at("Track Beasts")
+    assert(x == 0 and y > 0, "Track Beasts not up")
+    x, y = at("Track Undead")
+    assert(x > 0 and y == 0, "Track Undead not right")
+    x, y = at("Track Humanoids")
+    assert(x == 0 and y < 0, "Track Humanoids not down")
+    local hx, hy = at("Track Hidden")
+    assert(hx == 0 and hy > select(2, at("Track Beasts")), "Track Hidden not further up")
+    assert(arms["Find Herbs"].entry.active and not arms["Track Undead"].entry.active)
+end)
+
+test("floating button: a click turns the tracking on; it is your pick, so it stays after the fight", function()
+    everywhere()
+    pick("Track Undead")
+    assert(active() == "Track Undead", active())
+    assert(logHas("Track Undead."), said())
+    assert(floatBtn().icon.texture == 136142, "the icon isn't the new tracking")
+    assert(hover()["Track Undead"].entry.active, "the plus doesn't show it on")
+    target({ type = "Undead", hostile = true })
+    killTarget()
+    target(nil)
+    assert(active() == "Track Undead", active())
+    SlashCmdList.TRACKBYTARGET("info")
+    assert(logHas("Track Undead (floating button)"), said())
+end)
+
+test("floating button: a click on the tracking already on does nothing", function()
+    everywhere()
+    pick("Find Herbs")
+    assert(state.sets == 0 and #printed == 0, said())
+end)
+
+test("floating button: in combat, dead or in Feign Death a click says why and changes nothing", function()
+    everywhere()
+    state.combat = true
+    pick("Track Undead")
+    assert(logHas("Tracking can't be changed in combat."), said())
+    state.combat, state.playerDead = false, true
+    pick("Track Undead")
+    assert(logHas("Tracking can't be changed while you are dead."), said())
+    state.playerDead, state.feign = false, true
+    pick("Track Undead")
+    assert(logHas("Not during Feign Death"), said())
+    assert(state.sets == 0 and active() == "Find Herbs", active())
+end)
+
+test("floating button: chat messages off: no message for the switch", function()
+    everywhere()
+    TrackByTargetDB.announce = false
+    pick("Track Undead")
+    assert(active() == "Track Undead" and #printed == 0, said())
+end)
+
+test("floating button: a tracking's tooltip says what a click does, or why not now", function()
+    everywhere()
+    local a = hover()["Track Undead"]
+    a.scripts.OnEnter(a)
+    local title = rawget(GameTooltip, "text") -- the fake tooltip's SetText
+    assert(title == "Track Undead" and tipHas("Click: turn it on"), tostring(title))
+    state.combat = true
+    a.scripts.OnEnter(a)
+    assert(tipHas("Tracking can't be changed in combat."), table.concat(GameTooltip.lines, " | "))
+    local herbs = hover()["Find Herbs"]
+    herbs.scripts.OnEnter(herbs)
+    assert(tipHas("On now."), table.concat(GameTooltip.lines, " | "))
+end)
+
+test("floating button: in a dungeon your pick is remembered, as one in the menu", function()
+    enter(RUINS)
+    pick("Track Undead")
+    assert(TrackByTargetDB.dungeons[2999] and TrackByTargetDB.dungeons[2999].name == "Track Undead")
+    assert(logHas("Ruins of Lordaeron: Track Undead remembered."), said())
+    enter(nil)
+    assert(active() == "Find Herbs", active()) -- the way back, as after a pick in the menu
+end)
+
+test("floating button: picked in the first seconds in a dungeon, it wins over the one remembered", function()
+    useTimers()
+    load(nil)
+    TrackByTargetDB.dungeons[2999] = { spellID = 19884, name = "Track Undead", zone = "Ruins of Lordaeron" }
+    enter(RUINS)
+    pick("Track Humanoids")
+    wait(2.2)
+    wait(1.5)
+    assert(active() == "Track Humanoids", active())
+    assert(TrackByTargetDB.dungeons[2999].name == "Track Humanoids")
+    SlashCmdList.TRACKBYTARGET("info")
+    assert(logHas("dungeon, on coming in: you picked Track Humanoids on the floating button"), said())
+end)
+
+test("floating button: the plus closes a moment after the mouse leaves it, not while it is on an arm", function()
+    useTimers()
+    load({ floatEverywhere = true })
+    local f = floatBtn()
+    local a = hover()["Track Beasts"]
+    f.scripts.OnLeave(f)
+    a.mouseOver = true -- the mouse crossed on to an arm
+    a.scripts.OnEnter(a)
+    wait(0.5)
+    assert(a:IsShown(), "closed with the mouse on an arm")
+    a.mouseOver = false
+    a.scripts.OnLeave(a)
+    wait(0.5)
+    assert(not a:IsShown(), "still open")
+end)
+
+test("floating button: a character with no tracking: hover opens nothing, its tooltip says so", function()
+    everywhere()
+    tracking ={ { name = "Flight Master", spellID = nil, active = false, other = true } }
+    assert(next(hover()) == nil, "an arm shown")
+    assert(tipHas("This character has no tracking to pick."), table.concat(GameTooltip.lines, " | "))
+end)
+
+test("floating button: dragged without Shift it stays put", function()
+    everywhere()
+    local f = floatBtn()
+    local before = f.point
+    f.scripts.OnDragStart(f)
+    f.scripts.OnDragStop(f)
+    assert(TrackByTargetDB.floatPos == nil and f.point == before, "moved without Shift")
+end)
+
+test("floating button: Shift+drag moves it; its place is saved and kept next session", function()
+    everywhere()
+    local f = floatBtn()
+    state.shift = true
+    f.scripts.OnDragStart(f)
+    f:SetPoint("TOPLEFT", UIParent, "BOTTOMLEFT", 300, 500) -- where the game put it
+    f.scripts.OnDragStop(f)
+    local p = TrackByTargetDB.floatPos
+    assert(p and p[1] == "TOPLEFT" and p[2] == "BOTTOMLEFT" and p[3] == 300 and p[4] == 500, "not saved")
+    load(TrackByTargetDB)
+    p = floatBtn().point
+    assert(p[1] == "TOPLEFT" and p[2] == UIParent and p[3] == "BOTTOMLEFT" and p[4] == 300 and p[5] == 500)
+    load({ floatPos = { "nonsense" } }) -- a broken saved place: the first one
+    assert(TrackByTargetDB.floatPos == nil and floatBtn().point[1] == "CENTER")
+end)
+
+test("floating button: /autotrack button turns it off, also next session; the window's check box on again", function()
+    enter(RUINS)
+    SlashCmdList.TRACKBYTARGET("button")
+    assert(not floatBtn():IsShown() and TrackByTargetDB.floatHide == true)
+    assert(logHas("floating button off."), said())
+    load(TrackByTargetDB)
+    enter(RUINS)
+    assert(not floatBtn():IsShown(), "shown again")
+    SlashCmdList.TRACKBYTARGET("")
+    click(check("Floating button"))
+    assert(floatBtn():IsShown() and TrackByTargetDB.floatHide == false)
+end)
+
+test("floating button: turned on outside a dungeon, /autotrack button says where it shows", function()
+    TrackByTargetDB.floatHide = true
+    SlashCmdList.TRACKBYTARGET("button")
+    assert(not floatBtn():IsShown() and TrackByTargetDB.floatHide == false)
+    assert(logHas("floating button on: it shows in dungeons and raids."), said())
 end)
 
 ------------------------------------------------------------------------------------------------ window

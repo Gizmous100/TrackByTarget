@@ -241,7 +241,8 @@ local function Create()
             return "In dungeons and raids: the tracking you used there   " .. s
         end,
         { "Dungeons and raids", "There the game hides the target's creature type from addons, so switching by "
-            .. "target can't work. Instead: turn on a creature tracking in the minimap's tracking menu, and the "
+            .. "target can't work. Instead: turn on a creature tracking in the minimap's tracking menu (or on the "
+            .. "floating button), and the "
             .. "addon remembers it for that dungeon or raid and turns it on each time you come in. When you leave, "
             .. "it goes back as after a fight (below).\n\nA dungeon with wings (Dire Maul, Scarlet Monastery): "
             .. "each entrance keeps its own, known by where you went in.\n\n/autotrack forget: forget the tracking "
@@ -254,6 +255,20 @@ local function Create()
     MakeCheck(28, y, "Minimap button",
         { "Minimap button", "Left-click: this window. Right-click: automatic on or off. Drag: move it round the map." },
         function() return not ns.db.minimapHide end, function(v) ns.MinimapButton.SetShown(v) end)
+    y = y + ROW
+    MakeCheck(28, y, "Floating button: hover it to pick a tracking",
+        { "Floating button", "In dungeons and raids, where you pick the tracking yourself. Its icon is the tracking "
+            .. "on now. Hover it and the trackings this character knows open round it in a plus: gathering on the "
+            .. "left, the creature types on the other arms. A click on one turns it on, as the minimap's menu does: "
+            .. "it stays after the fight, and in a dungeon or raid it is remembered there.\n\nClick the button: this "
+            .. "window. Shift+drag it: move it.\n/autotrack button turns it off or on." },
+        function() return not ns.db.floatHide end, function(v) ns.FloatButton.SetShown(v) end)
+    y = y + ROW
+    -- under it, pushed in: where it shows
+    MakeCheck(48, y, "Outside dungeons and raids too",
+        { "Floating button everywhere", "Show the floating button in the open world and in towns too, not only in "
+            .. "dungeons and raids." },
+        function() return ns.db.floatEverywhere end, function(v) ns.Set("floatEverywhere", v) end)
     y = y + 24
     CardEnd()
 
@@ -284,8 +299,8 @@ local function Create()
     local AFTER_ROWS = {
         { "keep", "Stay on the creature tracking", "The tracking for the last enemy stays on until the next one." },
         { "before", "Back to the gathering that was on before", "Find Herbs, Find Minerals or Find Treasure: the one "
-            .. "that was on when the addon switched, or when you came into the dungeon. If none was on, the "
-            .. "creature tracking stays." },
+            .. "that was on when the addon switched, or when you came into the dungeon. If none was on, the last one "
+            .. "this character used." },
         { "herbs", "Find Herbs", "After every fight, turn on Find Herbs.", true },
         { "minerals", "Find Minerals", "After every fight, turn on Find Minerals.", true },
     }
@@ -367,7 +382,7 @@ local WELCOME_PARTS = {
         "Inside, the game hides every target's creature type from addons, so no addon can switch by target there. "
         .. "Instead:\n"
         .. HOT .. "1.|r  |cffffffffInside, open the minimap's tracking menu and turn on the tracking you want|r "
-        .. "(Track Undead, Track Humanoids...).\n"
+        .. "(Track Undead, Track Humanoids...), or pick it on the floating button (below).\n"
         .. HOT .. "2.|r  The addon remembers it for that dungeon or raid. |cffffffffEach time you come in, it goes "
         .. "on by itself.|r\n"
         .. HOT .. "3.|r  When you leave, it goes back to your gathering.\n"
@@ -380,6 +395,9 @@ local WELCOME_PARTS = {
         .. "|cffffffffMinimap button|r: left-click the settings, right-click automatic on or off.\n"
         .. "|cffffffffTrack target now|r (in the settings, or a key binding): any target, friendly or dead too. It "
         .. "stays after the fight.\n"
+        .. "|cffffffffFloating button|r (in dungeons and raids; its icon: the tracking on now): hover it and the "
+        .. "trackings open round it in a plus; click one to turn it on. Shift+drag it to move it. The settings can "
+        .. "show it everywhere.\n"
         .. "|cffffffff/autotrack info|r: what the addon sees, when something doesn't switch." },
 }
 
@@ -553,7 +571,8 @@ function UI.ShowDungeonReminder(place)
     CreateReminder()
     reminderTitle:SetText(("%s: pick the tracking yourself"):format(place))
     reminderText:SetText("The game hides the target's type here. |cffffffffOpen the minimap's tracking menu and turn "
-        .. "on the one you want:|r it is remembered, and goes on by itself each time you come in.")
+        .. "on the one you want|r, or pick it on the floating button: it is remembered, and goes on by itself each "
+        .. "time you come in.")
     local h = 14 + math.ceil(reminderTitle:GetStringHeight() or 0) + 6 + math.ceil(reminderText:GetStringHeight() or 0)
         + 14
     reminder:SetSize(REMINDER_W, math.max(64, h))

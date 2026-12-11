@@ -38,8 +38,10 @@ ns.AFTER = AFTER
 -- switching runs only while it is taken. Other classes don't have it: for them needTalent changes nothing.
 local IMPROVED_TRACKING = 24293
 
+-- The floating button: floatHide hides it; it shows only in dungeons and raids unless floatEverywhere. floatPos
+-- (no default): where it was dragged to, { point, relativePoint, x, y } on the screen.
 local DEFAULTS = { auto = true, announce = true, after = "before", minimapHide = false, minimapAngle = 230,
-    needTalent = true, perDungeon = true }
+    needTalent = true, perDungeon = true, floatHide = false, floatEverywhere = false }
 local db = DEFAULTS
 ns.db = db
 local pendingAfterCombat = false
@@ -64,10 +66,11 @@ local function onOff(value)
     return value and "|cff00ff00on|r" or "|cffff5555off|r"
 end
 
--- The window and the minimap button show the settings and the tracking: tell them something changed.
+-- The window and the buttons show the settings and the tracking: tell them something changed.
 local function changed()
     if ns.UI then ns.UI.Refresh() end
     if ns.MinimapButton then ns.MinimapButton.Update() end
+    if ns.FloatButton then ns.FloatButton.Update() end
 end
 ns.Changed = changed
 
@@ -141,6 +144,31 @@ local function activeGather()
         local _, info = findGather(key)
         if info and info.active then return key end
     end
+end
+
+-- The last gathering this character had on (db.lastGather["Name-Realm"] = key): the way back when none was on
+-- before a fight, or as you came into a dungeon. Per character: the settings are the account's, and another
+-- character may gather something else.
+local function whoAmI()
+    local okName, name = pcall(UnitName, "player")
+    if not (okName and plain(name) and type(name) == "string" and name ~= "") then return end
+    local okRealm, realm = pcall(GetRealmName)
+    if not (okRealm and plain(realm) and type(realm) == "string") then realm = "" end
+    return name .. "-" .. realm
+end
+
+-- Noted each time the tracking changes, and each second.
+local function noteGather()
+    if type(db.lastGather) ~= "table" then return end
+    local key, me = activeGather(), whoAmI()
+    if key and me then db.lastGather[me] = key end
+end
+
+-- The last gathering, if this character still has it in the menu.
+local function lastGather()
+    local me = whoAmI()
+    local key = me and type(db.lastGather) == "table" and db.lastGather[me]
+    if key and GATHER[key] and findGather(key) then return key end
 end
 
 -- Is the creature tracking the addon turned on still on? (Not when you changed the tracking since.)
@@ -346,14 +374,20 @@ ns.Running = running
 -- In dungeons the game hides the creature type from addons (a secret value): no addon can switch by type there.
 local TYPE_HIDDEN = "The game hides the target's creature type here."
 
+-- Why the addon can't change the tracking now, whatever the target (a sentence for the chat), or nil.
+local function cantSwitch()
+    if not hasTrackingAPI() then return "This client has no tracking API." end
+    if InCombatLockdown() then return "Tracking can't be changed in combat." end
+    if UnitIsDeadOrGhost("player") then return "Tracking can't be changed while you are dead." end
+    if feigning() then return "Not during Feign Death: a tracking change would end it." end
+end
+
 -- What trackFor would do for the unit: the tracking's index and info and the creature type's name; or nil and
 -- why not (a sentence for the chat: /autotrack now and /autotrack info say it).
 local function plan(unit, manual)
-    if not hasTrackingAPI() then return nil, nil, nil, "This client has no tracking API." end
-    if InCombatLockdown() then return nil, nil, nil, "Tracking can't be changed in combat." end
+    local cant = cantSwitch()
+    if cant then return nil, nil, nil, cant end
     if not UnitExists(unit) then return nil, nil, nil, "Target something first." end
-    if UnitIsDeadOrGhost("player") then return nil, nil, nil, "Tracking can't be changed while you are dead." end
-    if feigning() then return nil, nil, nil, "Not during Feign Death: a tracking change would end it." end
 
     local ok, typeName, typeID = pcall(UnitCreatureType, unit)
     if not ok then return nil, nil, nil, "The game gave an error for the target's creature type." end
@@ -381,9 +415,10 @@ local function trackFor(unit, manual)
         if manual and why then say(why) end
         return why
     end
-    -- from one enemy to the next the way back stays the first one: the gathering before the first switch
+    -- from one enemy to the next the way back stays the first one: the gathering before the first switch (none on:
+    -- the last one this character used)
     local chain = not manual and stillHeld()
-    local back = chain and held.back or (not manual and activeGather()) or nil
+    local back = chain and held.back or (not manual and (activeGather() or lastGather())) or nil
     if not turnOn(index, manual and "Track target now" or ("target: " .. typeName)) then return end
     if manual then
         held = nil -- you chose it: it stays after the fight
@@ -673,10 +708,14 @@ local function leaveDungeon(old)
         return note(("nothing to change back (%s isn't on now)"):format(saved.name or "its tracking"))
     end
     local key ---@type string?
+    local why = "" -- where the way back came from, when not the gathering on as you came in
     if db.after == "before" then
         local back = db.dungeonBack
         if type(back) == "table" and back.id == old.id then key = back.key end
-        if not key then return note("it stays (no gathering was on as you came in)") end
+        if not key then -- none was on as you came in: the last one this character used
+            key, why = lastGather(), " (none was on as you came in: the last one you used)"
+        end
+        if not key then return note("it stays (no gathering was on as you came in, nor used before)") end
     elseif db.after == "keep" then
         return note("it stays (after the fight: stay, in the settings)")
     else
@@ -688,11 +727,11 @@ local function leaveDungeon(old)
     end
     if g.active then return note(g.name .. " already on") end
     if not turnOn(index, "left " .. old.name) then return note(g.name .. " refused by the game") end
-    note("back to " .. g.name .. ", asked the game")
+    note("back to " .. g.name .. why .. ", asked the game")
     whenSwitched(function() return findGather(key) end, ("Back to %s."):format(g.name),
         ("Left %s: the game didn't turn on %s. Turn it on in the minimap's menu; |cffffffff/autotrack info|r shows "
             .. "what the addon sees."):format(old.name, g.name),
-        function(on) note(g.name .. (on and " on" or " not turned on by the game")) end)
+        function(on) note(g.name .. (on and " on" or " not turned on by the game") .. why) end)
 end
 
 -- The place left whose way back is still to do: { old, notBefore, giveUp }.
@@ -867,6 +906,84 @@ function TrackByTarget_Now()
 end
 ns.TrackNow = TrackByTarget_Now
 
+------------------------------------------------------------------------------------------------ floating button
+-- Float.lua: a button that opens into a plus of the trackings this character knows; a click turns one on.
+
+-- A gathering tracking's key ("herbs"), or nil.
+local function gatherKeyOf(info)
+    for key, g in pairs(GATHER) do
+        if info.spellID == g.spellID or info.name == g.name or info.name == spellName(g.spellID) then return key end
+    end
+end
+
+-- Where a creature tracking goes in the list: its type's place in TYPES, or nil.
+local function typeRank(info)
+    for i, t in ipairs(TYPES) do
+        for _, spellID in ipairs(t.spells) do
+            if info.spellID == spellID then return i end
+        end
+        if type(info.name) == "string" and info.name:find(t.name, 1, true) then return i end
+    end
+end
+
+local function textureOf(info)
+    local tex = info.textureFileID or info.texture
+    if tex ~= nil and plain(tex) then return tex end
+    local get = (C_Spell and C_Spell.GetSpellTexture) or rawget(_G, "GetSpellTexture")
+    if get and info.spellID then
+        local ok, t = pcall(get, info.spellID)
+        if ok and t ~= nil and plain(t) then return t end
+    end
+end
+
+-- The spell trackings in the minimap's menu (not the town's), for the button: { name, spellID, texture, active,
+-- gather } each. Gathering first, then the creature types in the window's order, then the rest (Track Hidden...).
+function ns.Trackings()
+    local out = {}
+    for i = 1, trackingCount() do
+        local info = readTracking(i)
+        if info and type(info.name) == "string" and isSpellTracking(info) then
+            local gather = gatherKeyOf(info) ~= nil
+            out[#out + 1] = { name = info.name, spellID = info.spellID, texture = textureOf(info),
+                active = info.active == true, gather = gather,
+                rank = gather and i or (typeRank(info) or (100 + i)) }
+        end
+    end
+    table.sort(out, function(a, b)
+        if a.gather ~= b.gather then return a.gather end
+        return a.rank < b.rank
+    end)
+    return out
+end
+
+ns.CantSwitch = cantSwitch
+
+-- In a dungeon or raid (once the addon has seen you come in): where the button shows by default.
+function ns.InInstance()
+    return inside ~= nil
+end
+
+-- A click on a tracking of the button (spellID and name as ns.Trackings gave them). It is your pick, as in the
+-- minimap's menu: it stays after the fight, and in a dungeon or raid it is remembered. Picked in a place whose
+-- tracking hasn't gone on yet (the first seconds after the loading screen), your pick wins. (Leaving changes only
+-- the place's own tracking back: another one you pick stays.)
+function ns.PickTracking(spellID, name)
+    local cant = cantSwitch()
+    if cant then return say(cant) end
+    local index, info = findTracking(spellID and { spellID } or {}, function(n) return n == name end)
+    if not (index and info) then return say(("%s isn't in the minimap's tracking menu now."):format(name)) end
+    if info.active then return end -- the button shows it on
+    if inside and not inside.done then
+        inside.done = true -- the place's own tracking doesn't go on over it
+        inside.result = ("you picked %s on the floating button"):format(info.name)
+    end
+    if not turnOn(index, "floating button") then return end
+    held = nil -- you chose it: it stays after the fight
+    if db.announce then say(info.name .. ".") end
+    if not gatherKeyOf(info) then warnForcer() end
+    changed()
+end
+
 ------------------------------------------------------------------------------------------------ for the window
 -- Names of the spell trackings on now (not the town's: Flight Master, Mailbox...).
 function ns.ActiveNames()
@@ -1001,6 +1118,9 @@ local function printInfo()
     else
         say("dungeon, on leaving: " .. lastLeave)
     end
+    local last = lastGather()
+    say("last gathering used (the way back when none is on): " .. (last and (ns.GatherName(last) or GATHER[last].name)
+        or "none yet"))
     say("last loading screen from outside: " .. entranceNote)
     say("last tracking changes: " .. (#changes > 0 and table.concat(changes, "; ") or "none"))
     local forcer = gatherForcer()
@@ -1050,6 +1170,7 @@ local function help()
     say("/autotrack now - track your target's type (friendly or dead targets too)")
     say("/autotrack msg - turn chat messages on or off")
     say("/autotrack minimap - hide or show the minimap button")
+    say("/autotrack button - the floating button on or off (in dungeons and raids; the window can show it everywhere)")
     say("/autotrack talent - hunters: switch only with the Improved Tracking talent, on or off")
     say("/autotrack forget - in a dungeon or raid: forget the tracking remembered for it")
     say("/autotrack info - what the addon reads: the talent and the trackings that are on")
@@ -1085,6 +1206,8 @@ SlashCmdList.TRACKBYTARGET = function(msg)
         changed()
     elseif cmd == "minimap" and ns.MinimapButton then
         ns.MinimapButton.Toggle()
+    elseif cmd == "button" and ns.FloatButton then
+        ns.FloatButton.Toggle()
     elseif cmd == "talent" then
         db.needTalent = not db.needTalent
         say("Only with the Improved Tracking talent: " .. onOff(db.needTalent) .. ".")
@@ -1161,6 +1284,15 @@ frame:SetScript("OnEvent", function(_, event, arg1, arg2)
         if type(TrackByTargetDB.skip) ~= "table" then TrackByTargetDB.skip = {} end
         if type(TrackByTargetDB.dungeons) ~= "table" then TrackByTargetDB.dungeons = {} end
         if type(TrackByTargetDB.dungeonBack) ~= "table" then TrackByTargetDB.dungeonBack = nil end
+        if type(TrackByTargetDB.lastGather) ~= "table" then TrackByTargetDB.lastGather = {} end
+        for who, key in pairs(TrackByTargetDB.lastGather) do
+            if not GATHER[key] then TrackByTargetDB.lastGather[who] = nil end
+        end
+        local pos = TrackByTargetDB.floatPos
+        if not (type(pos) == "table" and type(pos[1]) == "string" and type(pos[2]) == "string"
+                and type(pos[3]) == "number" and type(pos[4]) == "number") then
+            TrackByTargetDB.floatPos = nil
+        end
         db = TrackByTargetDB
         ns.db = db
         frame:UnregisterEvent("ADDON_LOADED")
@@ -1169,11 +1301,18 @@ frame:SetScript("OnEvent", function(_, event, arg1, arg2)
             local ok, err = pcall(ns.MinimapButton.Init)
             if not ok then say("could not add the minimap button: " .. tostring(err)) end
         end
+        if ns.FloatButton then
+            local ok, err = pcall(ns.FloatButton.Init)
+            if not ok then say("could not add the floating button: " .. tostring(err)) end
+        end
         -- each second: your position and the way back outside (the loading screen shows neither), and the first look
         -- at what is on, so a tracking you pick after the login is listed as a change
+        -- and the gathering on, the way back when none is on before a fight
+        noteGather()
         if C_Timer and C_Timer.NewTicker and GetTime then
             C_Timer.NewTicker(1, function()
                 sampleOutside()
+                noteGather()
                 if not seenOn then noticeChanges() end
             end)
         end
@@ -1204,6 +1343,7 @@ frame:SetScript("OnEvent", function(_, event, arg1, arg2)
         end
     elseif event == "MINIMAP_UPDATE_TRACKING" then
         noticeChanges()
+        noteGather()
         if inside and inside.done then rememberDungeon() else restoreDungeon() end
         tryLeave() -- the menu is there now, after leaving
         readWayBack() -- outside: the way back of the next place
