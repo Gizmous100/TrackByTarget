@@ -889,10 +889,298 @@ test("dungeon: automatic off, or Improved Tracking not taken: its tracking doesn
     assert(active() == "Find Herbs", active())
 end)
 
-test("dungeon: a battleground is no such place", function()
-    enter({ name = "Warsong Gulch", id = 489, type = "pvp" })
+-- came in with a spec without Improved Tracking (the place's tracking doesn't go on), then the game says the talents
+-- changed: a spec with it (rank: 5) or without (0)
+local function specChanged(rank)
+    state.talentRank = rank
+    talentsChanged()
+end
+-- the place's tracking, a new table each time: a pick there changes the saved one in place
+local function undeadSaved() return { spellID = UNDEAD.spellID, name = UNDEAD.name, zone = UNDEAD.zone } end
+
+test("dungeon: came in without Improved Tracking, then a spec with it: the place's tracking goes on then", function()
+    TrackByTargetDB.dungeons[2999] = undeadSaved()
+    specChanged(0)
+    enter(RUINS)
+    assert(active() == "Find Herbs", active())
+    SlashCmdList.TRACKBYTARGET("info")
+    assert(logHas("dungeon, on coming in: nothing yet: Improved Tracking not taken (a spec with it turns"), said())
+    specChanged(5)
+    assert(active() == "Track Undead", active())
+    assert(logHas("Ruins of Lordaeron: Track Undead, as last time here."), said())
+    enter(nil) -- and leaving goes back to the gathering from before
+    assert(active() == "Find Herbs", active())
+end)
+
+test("dungeon: without Improved Tracking, the creature tracking still on from outside isn't the place's", function()
+    TrackByTargetDB.dungeons[2999] = undeadSaved()
+    pickByHand("Track Beasts")
+    specChanged(0)
+    enter(RUINS)
+    fire("MINIMAP_UPDATE_TRACKING") -- the game shows the menu again after the loading screen
+    assert(TrackByTargetDB.dungeons[2999].name == "Track Undead", TrackByTargetDB.dungeons[2999].name)
+    specChanged(5)
+    assert(active() == "Track Undead", active())
+end)
+
+test("dungeon: without Improved Tracking, one you pick there is remembered and stays with a spec with it", function()
+    TrackByTargetDB.dungeons[2999] = undeadSaved()
+    specChanged(0)
+    enter(RUINS)
+    fire("MINIMAP_UPDATE_TRACKING") -- the game shows the menu again after the loading screen
     pickByHand("Track Humanoids")
-    assert(next(TrackByTargetDB.dungeons) == nil)
+    assert(TrackByTargetDB.dungeons[2999].name == "Track Humanoids", TrackByTargetDB.dungeons[2999].name)
+    specChanged(5)
+    assert(active() == "Track Humanoids", active())
+end)
+
+test("dungeon: came in without Improved Tracking, a spec with it in a fight: the place's tracking after it", function()
+    TrackByTargetDB.dungeons[2999] = undeadSaved()
+    specChanged(0)
+    enter(RUINS)
+    state.combat = true
+    specChanged(5)
+    assert(active() == "Find Herbs", active())
+    state.combat = false
+    fire("PLAYER_REGEN_ENABLED")
+    assert(active() == "Track Undead", active())
+end)
+
+test("dungeon: came in with automatic switching off, turned on there: the place's tracking goes on", function()
+    TrackByTargetDB.dungeons[2999] = undeadSaved()
+    TrackByTargetDB.auto = false
+    enter(RUINS)
+    assert(active() == "Find Herbs", active())
+    SlashCmdList.TRACKBYTARGET("info")
+    assert(logHas("dungeon, on coming in: nothing yet: automatic switching is off"), said())
+    SlashCmdList.TRACKBYTARGET("auto")
+    assert(active() == "Track Undead", active())
+end)
+
+test("dungeon: a spec without Improved Tracking in the place changes nothing back", function()
+    TrackByTargetDB.dungeons[2999] = undeadSaved()
+    enter(RUINS)
+    assert(active() == "Track Undead", active())
+    specChanged(0)
+    specChanged(5)
+    pickByHand("Track Beasts") -- your pick, after the place's tracking went on: remembered, not undone
+    specChanged(0)
+    specChanged(5)
+    assert(active() == "Track Beasts", active())
+end)
+
+------------------------------------------------------------------------------------------------ battlegrounds
+local GULCH = { name = "Warsong Gulch", id = 489, type = "pvp" }
+-- the dungeon reminder panel at the top of the screen is shown
+local function reminderShown()
+    local r = rawget(_G, "TrackByTargetReminder")
+    return r ~= nil and r:IsShown()
+end
+-- you die: the game says so, and (as it may) takes the tracking off
+local function die(keepTracking)
+    state.playerDead = true
+    fire("PLAYER_DEAD")
+    if not keepTracking then
+        for _, t in ipairs(tracking) do if not t.other then t.active = false end end
+    end
+end
+
+test("battleground: Track Humanoids goes on as you come in, and back to gathering as you leave", function()
+    enter(GULCH)
+    assert(active() == "Track Humanoids", active())
+    assert(logHas("Warsong Gulch: Track Humanoids, for the players you fight here."), said())
+    assert(not reminderShown(), "a reminder in a battleground")
+    assert(next(TrackByTargetDB.dungeons) == nil, "the default was saved")
+    SlashCmdList.TRACKBYTARGET("info")
+    assert(logHas("dungeon: Warsong Gulch (map 489, a battleground): Track Humanoids, as in each battleground"),
+        said())
+    enter(nil)
+    assert(active() == "Find Herbs", active())
+end)
+
+test("arena: Track Humanoids too", function()
+    enter({ name = "Nagrand Arena", id = 559, type = "arena" })
+    assert(active() == "Track Humanoids", active())
+end)
+
+test("battleground: no switch by target there, and the tracking stays after the fight", function()
+    enter(GULCH)
+    target({ type = "Beast", hostile = true })
+    assert(active() == "Track Humanoids", active())
+    killTarget()
+    target(nil)
+    assert(active() == "Track Humanoids", active())
+end)
+
+test("battleground: another tracking picked there is remembered for it, with no entrance", function()
+    enterBy(GULCH, { c = 0, x = 100, y = 100 })
+    pickByHand("Track Beasts")
+    local saved = TrackByTargetDB.dungeons[489]
+    assert(saved and saved.name == "Track Beasts", saved and saved.name)
+    assert(saved.doors == nil, "a door was saved")
+    assert(logHas("Warsong Gulch: Track Beasts remembered."), said())
+    enter(nil)
+    assert(active() == "Find Herbs", active())
+    enterBy(GULCH, { c = 1, x = 5000, y = 5000 }) -- sent in from somewhere else
+    assert(active() == "Track Beasts", active())
+    SlashCmdList.TRACKBYTARGET("forget")
+    enter(nil)
+    enter(GULCH)
+    assert(active() == "Track Humanoids", active())
+end)
+
+test("battleground: without Track Humanoids nothing changes there, no reminder, switching by target", function()
+    without("Track Humanoids")
+    enter(GULCH)
+    assert(active() == "Find Herbs", active())
+    assert(not reminderShown(), "a reminder in a battleground")
+    target({ type = "Beast", hostile = true })
+    assert(active() == "Track Beasts", active())
+end)
+
+test("battleground: the tracking menu not there yet after the loading screen: Track Humanoids once it is", function()
+    useTimers()
+    local menu = tracking
+    tracking = {}
+    enter(GULCH)
+    wait(3)
+    assert(state.sets == 0, "switched with no menu")
+    tracking = menu
+    fire("MINIMAP_UPDATE_TRACKING")
+    assert(active() == "Track Humanoids", active())
+end)
+
+test("battleground: with the dungeons' setting off, it is as outside", function()
+    TrackByTargetDB.perDungeon = false
+    enter(GULCH)
+    assert(active() == "Find Herbs", active())
+    target({ type = "Beast", hostile = true })
+    assert(active() == "Track Beasts", active())
+end)
+
+test("battleground: died, alive again at the graveyard: Track Humanoids again", function()
+    enter(GULCH)
+    die()
+    fire("PLAYER_ALIVE") -- the release: still a ghost
+    assert(active() == nil, active())
+    state.playerDead = false
+    fire("PLAYER_UNGHOST") -- the spirit healer
+    assert(active() == "Track Humanoids", active())
+    assert(logHas("Warsong Gulch: Track Humanoids again, after dying."), said())
+    SlashCmdList.TRACKBYTARGET("info")
+    assert(logHas("dungeon, on coming in: Track Humanoids on again, after dying"), said())
+end)
+
+test("battleground: alive again, a moment later, as after a loading screen", function()
+    useTimers()
+    load(nil)
+    enter(GULCH)
+    wait(2.2)
+    assert(active() == "Track Humanoids", active())
+    die()
+    state.playerDead = false
+    fire("PLAYER_UNGHOST")
+    assert(active() == nil, "switched at once")
+    wait(2.2)
+    assert(active() == "Track Humanoids", active())
+end)
+
+test("battleground: the tracking still on after dying: nothing to do", function()
+    enter(GULCH)
+    die(true)
+    state.sets = 0
+    state.playerDead = false
+    fire("PLAYER_UNGHOST")
+    assert(active() == "Track Humanoids" and state.sets == 0, active())
+end)
+
+test("battleground: a tracking picked there comes back after dying, not Track Humanoids", function()
+    enter(GULCH)
+    pickByHand("Track Beasts")
+    die()
+    state.playerDead = false
+    fire("PLAYER_UNGHOST")
+    assert(active() == "Track Beasts", active())
+end)
+
+test("dungeon: resurrected where you fell: the place's tracking again", function()
+    TrackByTargetDB.dungeons[2999] = { spellID = 19884, name = "Track Undead", zone = "Ruins of Lordaeron" }
+    enter(RUINS)
+    assert(active() == "Track Undead", active())
+    die()
+    state.playerDead = false
+    fire("PLAYER_ALIVE") -- a resurrection taken before the release
+    assert(active() == "Track Undead", active())
+    assert(logHas("Ruins of Lordaeron: Track Undead again, after dying."), said())
+end)
+
+test("died outside: being alive again in the open world changes nothing", function()
+    die()
+    state.sets = 0
+    state.playerDead = false
+    fire("PLAYER_UNGHOST")
+    assert(state.sets == 0, "switched")
+end)
+
+------------------------------------------------------------------------------------------------ logging in
+-- A new session with this tracking on (left from the last one) and these saved settings; then the loading screen
+-- of the login (reload: of a /reload instead).
+local MINERALS_USED = { ["Tester-Forever"] = "minerals" }
+local function logIn(name, savedDB, reload)
+    for _, t in ipairs(tracking) do if not t.other then t.active = false end end
+    tracking[indexOf(name)].active = true
+    load(savedDB)
+    fire("PLAYER_ENTERING_WORLD", reload ~= true, reload == true)
+end
+
+test("logged in outside with a creature tracking on: back to the last gathering used", function()
+    logIn("Track Humanoids", { lastGather = MINERALS_USED })
+    assert(active() == "Find Minerals", active())
+    assert(logHas("Back to Find Minerals."), said())
+    SlashCmdList.TRACKBYTARGET("info")
+    assert(logHas("Find Minerals (logged in outside)"), said())
+end)
+
+test("logged in outside: a moment after the loading screen, after a fight", function()
+    useTimers()
+    state.combat = true
+    logIn("Track Humanoids", { lastGather = MINERALS_USED })
+    wait(2.2)
+    assert(active() == "Track Humanoids", "switched in combat")
+    state.combat = false
+    fire("PLAYER_REGEN_ENABLED")
+    assert(active() == "Find Minerals", active())
+end)
+
+test("logged in outside: with 'always Find Herbs' in the settings, Find Herbs", function()
+    logIn("Track Beasts", { lastGather = MINERALS_USED, after = "herbs" })
+    assert(active() == "Find Herbs", active())
+end)
+
+test("logged in outside: nothing changes with 'stay', after a /reload, or with no gathering used yet", function()
+    logIn("Track Humanoids", { lastGather = MINERALS_USED, after = "keep" })
+    assert(active() == "Track Humanoids", active())
+    logIn("Track Humanoids", { lastGather = MINERALS_USED }, true)
+    assert(active() == "Track Humanoids", active())
+    logIn("Track Humanoids", nil)
+    assert(active() == "Track Humanoids", active())
+    logIn("Track Humanoids", { lastGather = MINERALS_USED, auto = false })
+    assert(active() == "Track Humanoids", active())
+end)
+
+test("logged in inside a dungeon: its own tracking, not gathering", function()
+    state.instance = RUINS
+    logIn("Track Humanoids", { lastGather = MINERALS_USED })
+    assert(active() == "Track Humanoids", active())
+end)
+
+test("logged in outside: a tracking you pick in the first seconds stays", function()
+    useTimers()
+    logIn("Track Humanoids", { lastGather = MINERALS_USED })
+    fire("MINIMAP_UPDATE_TRACKING") -- the first look at the menu
+    pickByHand("Track Beasts")
+    wait(3)
+    assert(active() == "Track Beasts", active())
 end)
 
 test("dungeon: the hidden-type message says to pick a tracking; not where one is remembered", function()
@@ -957,6 +1245,16 @@ test("dungeon reminder: not where one is remembered, nor with chat messages, the
     assert(reminderWin() == nil, "a reminder")
 end)
 
+test("dungeon reminder: came in without Improved Tracking, then a spec with it: the panel shows then", function()
+    state.talentRank = 0
+    talentsChanged()
+    enter(RUINS)
+    assert(reminderWin() == nil, "a reminder without the talent")
+    state.talentRank = 5
+    talentsChanged()
+    assert(reminding(), "no reminder with the talent")
+end)
+
 test("dungeon reminder: not for a character with no creature tracking to pick", function()
     for _, name in ipairs({ "Track Beasts", "Track Humanoids", "Track Undead" }) do without(name) end
     enter(RUINS)
@@ -993,7 +1291,7 @@ end)
 
 test("/autotrack forget: the place's tracking is forgotten", function()
     SlashCmdList.TRACKBYTARGET("forget")
-    assert(logHas("Not in a dungeon or raid"), said())
+    assert(logHas("Not in a dungeon, raid or battleground"), said())
     enter(RUINS)
     SlashCmdList.TRACKBYTARGET("forget")
     assert(logHas("Nothing is remembered for Ruins of Lordaeron."), said())
@@ -1005,7 +1303,7 @@ end)
 
 test("window and /autotrack info: the place, its tracking and how many are remembered", function()
     SlashCmdList.TRACKBYTARGET("")
-    assert(shownText("In dungeons and raids: the tracking you used there   |cff8c8c8c0 places remembered"),
+    assert(shownText("Dungeons, raids, battlegrounds: their own tracking   |cff8c8c8c0 places remembered"),
         "no dungeon line")
     enter(RUINS)
     assert(shownText("here: none yet"), "no 'none yet'")
@@ -1014,7 +1312,7 @@ test("window and /autotrack info: the place, its tracking and how many are remem
     SlashCmdList.TRACKBYTARGET("info")
     assert(logHas("dungeon: Ruins of Lordaeron (map 2999, entrance unknown): remembered Track Undead; "
         .. "1 place(s) remembered"), said())
-    click(check("In dungeons and raids"))
+    click(check("Dungeons, raids, battlegrounds"))
     assert(TrackByTargetDB.perDungeon == false)
 end)
 
@@ -1691,6 +1989,18 @@ test("floating button: picked in the first seconds in a dungeon, it wins over th
     assert(TrackByTargetDB.dungeons[2999].name == "Track Humanoids")
     SlashCmdList.TRACKBYTARGET("info")
     assert(logHas("dungeon, on coming in: you picked Track Humanoids on the floating button"), said())
+end)
+
+test("floating button: picked in a dungeon without Improved Tracking, it stays with a spec with it", function()
+    TrackByTargetDB.dungeons[2999] = { spellID = 19884, name = "Track Undead", zone = "Ruins of Lordaeron" }
+    state.talentRank = 0
+    talentsChanged()
+    enter(RUINS)
+    pick("Track Humanoids")
+    assert(TrackByTargetDB.dungeons[2999].name == "Track Humanoids", TrackByTargetDB.dungeons[2999].name)
+    state.talentRank = 5
+    talentsChanged()
+    assert(active() == "Track Humanoids", active())
 end)
 
 test("floating button: the plus closes a moment after the mouse leaves it, not while it is on an arm", function()

@@ -1,5 +1,12 @@
 # Track By Target
 
+## 1.4.0
+
+- **Battlegrounds: Track Humanoids by itself.** The enemies there are players, and players are humanoids. As you come into a battleground or arena, Track Humanoids goes on, a moment after the loading screen. There the addon doesn't switch by target, and the tracking stays on after each fight. After dying it goes on again, once you are alive at the graveyard. When you leave, it goes back to gathering, as after a fight. A creature tracking you pick in a battleground is remembered for it, as in a dungeon; `/autotrack forget` brings back Track Humanoids. The floating button shows in battlegrounds too. The window's check box **Dungeons, raids, battlegrounds** turns all this off.
+- **Alive again in a dungeon or raid** (resurrected where you fell): its tracking goes on again, if dying took it off.
+- **Back to gathering after logging in.** Logged in outside a dungeon, raid or battleground with a creature tracking on (left from the last session: you logged out in a dungeon or a battleground, or in a fight), the addon goes back to gathering, as after a fight, a moment after the loading screen. It can't know who turned that tracking on, so it doesn't matter. A `/reload` keeps what is on, and so does a tracking you pick in the first seconds, or "stay" after the fight in the settings.
+- **A spec change in a dungeon.** Came into a dungeon or raid in a spec without Improved Tracking (or with automatic switching off), the place's tracking didn't go on, and it didn't later either. Now it goes on as soon as you switch to a spec with the talent (or turn switching on), or the reminder shows if nothing is remembered there. A creature tracking you pick there before that stays and is remembered. The one still on from outside is no longer remembered as the place's. `/autotrack info` says what it waits for.
+
 ## 1.3.0
 
 - **Back to the last gathering you used.** If no gathering was on before a fight (a creature tracking you picked yourself was on), or as you came into a dungeon or raid, the addon goes back to the last gathering this character had on, Find Minerals for example, instead of staying on the creature tracking. It is kept for each character, across sessions. `/autotrack info` shows it.

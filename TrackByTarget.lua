@@ -38,8 +38,8 @@ ns.AFTER = AFTER
 -- switching runs only while it is taken. Other classes don't have it: for them needTalent changes nothing.
 local IMPROVED_TRACKING = 24293
 
--- The floating button: floatHide hides it; it shows only in dungeons and raids unless floatEverywhere. floatPos
--- (no default): where it was dragged to, { point, relativePoint, x, y } on the screen.
+-- The floating button: floatHide hides it; it shows only in dungeons, raids and battlegrounds unless
+-- floatEverywhere. floatPos (no default): where it was dragged to, { point, relativePoint, x, y } on the screen.
 local DEFAULTS = { auto = true, announce = true, after = "before", minimapHide = false, minimapAngle = 230,
     needTalent = true, perDungeon = true, floatHide = false, floatEverywhere = false }
 local db = DEFAULTS
@@ -447,15 +447,18 @@ end
 -- In a dungeon or raid the game hides the target's creature type, so the addon can't switch by target there.
 -- Instead it remembers the creature tracking you last had on in each one (db.dungeons, by the instance's map ID, as
 -- GetInstanceInfo gives it), turns it on when you come in, and when you leave goes back as after a fight.
-local INSTANCE_TYPES = { party = true, raid = true, scenario = true }
+-- Battlegrounds and arenas are such places too, with Track Humanoids until you pick another one there: the enemies
+-- are players, and players are humanoids.
+local INSTANCE_TYPES = { party = "dungeon", raid = "dungeon", scenario = "dungeon", pvp = "pvp", arena = "pvp" }
 
--- The dungeon or raid you are in: { id, name }, or nil.
+-- The dungeon, raid or battleground you are in: { id, name, pvp }, or nil. pvp: a battleground or arena.
 local function currentInstance()
     if type(GetInstanceInfo) ~= "function" then return end
     local ok, name, kind, _, _, _, _, _, id = pcall(GetInstanceInfo)
     if not ok or not (plain(name) and plain(kind) and plain(id)) then return end
     if type(kind) ~= "string" or not INSTANCE_TYPES[kind] or type(id) ~= "number" then return end
-    return { id = id, name = type(name) == "string" and name or ("instance " .. id) }
+    return { id = id, name = type(name) == "string" and name or ("instance " .. id),
+        pvp = INSTANCE_TYPES[kind] == "pvp" }
 end
 
 local CREATURE_SPELLS = {}
@@ -491,9 +494,11 @@ local function knowsCreatureTracking()
     return false
 end
 
--- The place you are in, once the addon has seen you come in: { id, name, done, door }. done: its tracking is settled
--- (turned on, or nothing to turn on); from then on a creature tracking you turn on there is remembered. door: where
--- you stood outside as the loading screen began ({ c, x, y }), or nil.
+-- The place you are in, once the addon has seen you come in: { id, name, done, paused, door }. done: its tracking is
+-- settled (turned on, or nothing to turn on); from then on a creature tracking you turn on there is remembered.
+-- paused: settled only for now, as switching didn't run as you came in (off, or a hunter's spec without Improved
+-- Tracking); it goes on once switching runs, unless you pick a creature tracking first. door: where you stood
+-- outside as the loading screen began ({ c, x, y }), or nil.
 local inside
 
 -- Wings: a dungeon of several wings (Dire Maul, Scarlet Monastery) is one map ID with a door for each. The game
@@ -528,7 +533,7 @@ end
 
 -- Your position outside, in yards: { c = continent, x, y }; or nil and why not.
 local function outsidePosition()
-    if currentInstance() then return nil, "in a dungeon or raid" end
+    if currentInstance() then return nil, "in a dungeon, raid or battleground" end
     local ok, y, x, _, c = pcall(UnitPosition, "player")
     if not ok then return nil, "error" end
     if not (plain(x) and plain(y) and plain(c)) then return nil, "hidden by the game" end
@@ -588,12 +593,16 @@ local function doorOf(saved, pos)
     end
 end
 
--- The tracking for the place ({ spellID, name }): its entrance's, else the place's last one.
+-- The tracking for the place ({ spellID, name }): its entrance's, else the place's last one. A battleground with
+-- nothing picked there: Track Humanoids ({ spellID, name, default = true }), if this character has it.
 local function trackingFor(place)
     local saved = savedFor(place)
     local door = saved and doorOf(saved, place.door)
     if door and door.name then return door end
-    return saved
+    if saved or not (place and place.pvp) then return saved end
+    local humanoid = TYPE_BY_ID[7]
+    local _, info = findForType(humanoid.id, humanoid.name)
+    if info then return { spellID = info.spellID, name = info.name, default = true } end
 end
 
 local function isSaved(saved, info)
@@ -619,11 +628,23 @@ local function whenSwitched(find, onText, offText, result)
     if C_Timer and C_Timer.After then C_Timer.After(1.5, confirm) else confirm() end
 end
 
--- Coming in: the tracking remembered for this place goes on (after the fight, if you come in fighting).
+-- Coming in: the tracking remembered for this place goes on (after the fight, if you come in fighting). With
+-- switching not running (off, or a spec without Improved Tracking) it is paused: resumeDungeon (below) turns it on
+-- once switching runs.
 local function restoreDungeon()
     if not inside or inside.done then return end
+    if not (db.perDungeon and hasTrackingAPI()) then
+        inside.done = true
+        return
+    end
+    if not running() then
+        inside.done, inside.paused = true, true
+        return
+    end
+    -- a battleground's Track Humanoids is found in the menu: MINIMAP_UPDATE_TRACKING tries again once it is there
+    if inside.pvp and trackingCount() == 0 then return end
     local saved = trackingFor(inside)
-    if not (saved and db.perDungeon and running() and hasTrackingAPI()) then
+    if not saved then
         inside.done = true
         return
     end
@@ -635,23 +656,46 @@ local function restoreDungeon()
     if UnitIsDeadOrGhost("player") then return end -- no spell as a ghost: PLAYER_ALIVE / PLAYER_UNGHOST try again
     if inside.notBefore and GetTime() < inside.notBefore then return end -- the timer of dungeonCheck tries again
     if trackingCount() == 0 then return end -- the menu isn't there yet: MINIMAP_UPDATE_TRACKING tries again
-    inside.done = true
+    local again = inside.again -- alive again after dying there (aliveAgain, below), not coming in
+    inside.done, inside.again = true, nil
     local function find() return findTracking({ saved.spellID }, function(name) return name == saved.name end) end
     local index, info = find()
     if not (index and info) or info.active then return end
     local place, name = inside, info.name
-    if not turnOn(index, "came into " .. place.name) then
+    if not turnOn(index, (again and "alive again in " or "came into ") .. place.name) then
         place.result = "refused"
         return
     end
     held = nil -- no fight's way back: it stays until you leave
-    whenSwitched(find, ("%s: %s, as last time here."):format(place.name, name),
+    local onText = again and "%s: %s again, after dying." or saved.default
+        and "%s: %s, for the players you fight here." or "%s: %s, as last time here."
+    whenSwitched(find, onText:format(place.name, name),
         ("%s: the game didn't turn on %s. Turn it on in the minimap's menu; |cffffffff/autotrack info|r shows what "
             .. "the addon sees."):format(place.name, name),
         function(on)
-            place.result = on and ("%s on"):format(name) or ("%s not turned on by the game"):format(name)
+            place.result = on and ("%s on%s"):format(name, again and " again, after dying" or "")
+                or ("%s not turned on by the game"):format(name)
             if on then warnForcer() end
         end)
+end
+
+-- Died in the place you are in: the place (no loading screen since: a battleground's graveyard, or resurrected where
+-- you fell). Dying may take the tracking off; alive again, the place's goes on again, a moment later, as on coming
+-- in. Died and released out of a dungeon, the way back in does it as coming in.
+local diedIn
+
+local function aliveAgain()
+    if not diedIn then return end
+    if UnitIsDeadOrGhost("player") then return end -- PLAYER_ALIVE on the release: still a ghost
+    local place = diedIn
+    diedIn = nil
+    if place ~= inside or not inside.done or inside.paused then return end -- not settled yet: it goes on anyway
+    inside.done, inside.again = false, true
+    if C_Timer and C_Timer.After and GetTime then
+        inside.notBefore = GetTime() + RESTORE_DELAY
+        C_Timer.After(RESTORE_DELAY + 0.1, restoreDungeon)
+    end
+    restoreDungeon()
 end
 
 -- A creature tracking turned on in the place: the one for next time, for the place and for the door you came in by.
@@ -765,6 +809,36 @@ local function tryLeave()
     leaveDungeon(p.old)
 end
 
+-- Logged in outside a dungeon, raid or battleground with a creature tracking on: left from the last session (a place
+-- you logged out in, or a fight), and the addon can't know who turned it on. It goes back to gathering, as after a
+-- fight (the settings say which; "before": the last one this character used), a moment after the loading screen.
+-- Not after a /reload: there what is on stays. loginWait: { notBefore, giveUp } until it is done or given up.
+local loginWait
+
+local function loginBack()
+    local w = loginWait
+    if not w then return end
+    local now = GetTime and GetTime()
+    -- in a place, the addon's own switch for a target since, "stay" in the settings, or waited too long: not this
+    if inside or held or db.after == "keep" or (now and w.giveUp and now > w.giveUp) then
+        loginWait = nil
+        return
+    end
+    if not (running() and hasTrackingAPI()) then return end -- the talent may be read a moment later
+    if InCombatLockdown() or UnitIsDeadOrGhost("player") or feigning() then return end
+    if now and w.notBefore and now < w.notBefore then return end -- the timer tries again
+    if not trackingShown() then return end -- the menu not there yet: MINIMAP_UPDATE_TRACKING tries again
+    loginWait = nil
+    if not activeCreature() then return end
+    local key = db.after
+    if key == "before" then key = lastGather() end
+    local index, info = findGather(key)
+    if not (index and info) or info.active then return end
+    if not turnOn(index, "logged in outside") then return end
+    if db.announce then say(("Back to %s."):format(info.name)) end
+    changed()
+end
+
 -- Coming into a place with nothing remembered for it: a panel at the top of the screen (UI.lua) says to pick the
 -- tracking in the minimap's menu, at the moment it is needed. Once a session for each place, a moment after the
 -- loading screen; only where the pick would be used (the setting on, automatic switching running) and the character
@@ -773,7 +847,8 @@ local REMIND_AFTER = 3 -- seconds after the loading screen
 local reminded = {} -- [map ID] = true: reminded this session
 
 local function remindDungeon(place, again)
-    if inside ~= place or savedFor(place) or reminded[place.id] then return end
+    -- not in a battleground: Track Humanoids goes on there, and no other tracking finds players
+    if inside ~= place or place.pvp or savedFor(place) or reminded[place.id] then return end
     if not (db.perDungeon and db.announce and running() and hasTrackingAPI()) then return end
     if not (ns.UI and ns.UI.ShowDungeonReminder) then return end
     if trackingCount() == 0 then
@@ -786,6 +861,15 @@ local function remindDungeon(place, again)
     if not knowsCreatureTracking() then return end
     reminded[place.id] = true
     ns.UI.ShowDungeonReminder(place.name)
+end
+
+-- Switching runs again in a place where it didn't as you came in (a spec with Improved Tracking, or switching turned
+-- on): what coming in does, now. The place's tracking goes on, or the reminder shows.
+local function resumeDungeon()
+    if not (inside and inside.paused and running()) then return end
+    inside.paused, inside.done = nil, false
+    restoreDungeon()
+    remindDungeon(inside, true)
 end
 
 -- After a loading screen and on a zone change: leaving a place, coming into one. reloading: after a /reload.
@@ -814,8 +898,8 @@ local function dungeonCheck(reloading)
             if type(back.door) == "table" then inside.door = back.door end
         else
             -- the loading screen's door, kept until here: the game may say where you are only after
-            -- PLAYER_ENTERING_WORLD, on the zone change
-            inside.door = entrance
+            -- PLAYER_ENTERING_WORLD, on the zone change. A battleground has no door: you are sent in from anywhere.
+            if not here.pvp then inside.door = entrance end
             local key ---@type string?
             if wayBackRead then
                 key = wayBack or nil
@@ -824,7 +908,7 @@ local function dungeonCheck(reloading)
             end
             -- back in after dying (no gathering on): the way back stays the one from the first time in
             if not key and type(back) == "table" and back.id == here.id then key = back.key end
-            db.dungeonBack = { id = here.id, key = key, door = entrance }
+            db.dungeonBack = { id = here.id, key = key, door = inside.door }
         end
         entrance = nil -- used: the next place needs its own loading screen
         -- right after a loading screen the game may not cast the tracking yet: a little later
@@ -844,6 +928,7 @@ end
 
 -- For /autotrack info: which of the place's remembered entrances you came in by.
 local function doorText(place)
+    if place.pvp then return "a battleground" end
     if not place.door then return "entrance unknown" end
     local saved = savedFor(place)
     local _, i = doorOf(saved, place.door)
@@ -867,6 +952,8 @@ local function autoCheck()
         end
         return
     end
+    -- in a battleground its tracking (Track Humanoids) stays: no switch for a target, nor back to gathering after
+    if inside and inside.pvp and db.perDungeon and trackingFor(inside) then return end
     if InCombatLockdown() then
         pendingAfterCombat = true
         return
@@ -884,7 +971,7 @@ local function autoCheck()
         if why == TYPE_HIDDEN and not typeHinted and db.announce and not savedFor(inside) then
             typeHinted = true
             if inside and db.perDungeon then
-                say("No switch: in dungeons and raids the game hides the target's creature type from addons. Pick "
+                say("No switch: in this place the game hides the target's creature type from addons. Pick "
                     .. "a tracking in the minimap's tracking menu: it is remembered for this place and goes on by "
                     .. "itself when you come back.")
             else
@@ -977,6 +1064,7 @@ function ns.PickTracking(spellID, name)
         inside.done = true -- the place's own tracking doesn't go on over it
         inside.result = ("you picked %s on the floating button"):format(info.name)
     end
+    if inside then inside.paused = nil end -- nor once switching runs again
     if not turnOn(index, "floating button") then return end
     held = nil -- you chose it: it stays after the fight
     if db.announce then say(info.name .. ".") end
@@ -999,13 +1087,13 @@ end
 
 -- MINIMAP_UPDATE_TRACKING: a spell tracking that came on and the addon didn't just turn on goes in the list of
 -- changes. The first look (a moment after the login) only notes what is on; a menu with nothing on (around a loading
--- screen) is no look.
+-- screen) is no look. True when such a tracking came on.
 local EXPECT_FOR = 5 -- seconds the game may take to switch after the addon asked
 local seenOn -- { [name] = true }: the spell trackings on at the last look
 
 local function noticeChanges()
-    if not trackingShown() then return end -- a loading screen's empty menu: no "change"
-    local now = {}
+    if not trackingShown() then return false end -- a loading screen's empty menu: no "change"
+    local now, other = {}, false
     for _, name in ipairs(ns.ActiveNames()) do now[name] = true end
     if seenOn then
         for name in pairs(now) do
@@ -1015,12 +1103,14 @@ local function noticeChanges()
                 if mine then
                     expected = nil
                 else
+                    other = true
                     noteChange(name .. " (not this addon: by hand, another addon or the game)")
                 end
             end
         end
     end
     seenOn = now
+    return other
 end
 
 -- The name of the tracking this character has for a type (TYPES entry), or nil.
@@ -1052,6 +1142,7 @@ end
 
 function ns.Set(key, value)
     db[key] = value
+    resumeDungeon() -- automatic switching or the talent check, in a dungeon: may run now
     changed()
 end
 
@@ -1064,6 +1155,7 @@ end
 function ns.ToggleAuto()
     db.auto = not db.auto
     say("Automatic switching: " .. onOff(db.auto) .. ".")
+    resumeDungeon()
     changed()
 end
 
@@ -1100,11 +1192,18 @@ local function printInfo()
     end
     local where, savedName, count = ns.DungeonState()
     if where then
+        local placeTracking = trackingFor(inside)
+        local which = not savedName and "nothing remembered"
+            or (placeTracking.default and (savedName .. ", as in each battleground until you pick another"))
+            or ("remembered " .. savedName)
         say(("dungeon: %s (map %s, %s): %s; %d place(s) remembered"):format(where, shown(inside.id),
-            doorText(inside), savedName and ("remembered " .. savedName) or "nothing remembered", count))
+            doorText(inside), which, count))
         -- what happened as you came in
         local came = inside.result
-        if not came then
+        if not came and inside.paused then
+            came = not db.auto and "nothing yet: automatic switching is off (turned on, the place's tracking goes on)"
+                or "nothing yet: Improved Tracking not taken (a spec with it turns the place's tracking on)"
+        elseif not came then
             came = not inside.done and "waiting (fight, Feign Death, or the first seconds)"
                 or "nothing to switch (nothing remembered, already on, or switching off)"
         end
@@ -1170,9 +1269,10 @@ local function help()
     say("/autotrack now - track your target's type (friendly or dead targets too)")
     say("/autotrack msg - turn chat messages on or off")
     say("/autotrack minimap - hide or show the minimap button")
-    say("/autotrack button - the floating button on or off (in dungeons and raids; the window can show it everywhere)")
+    say("/autotrack button - the floating button on or off (in dungeons, raids and battlegrounds; the window can "
+        .. "show it everywhere)")
     say("/autotrack talent - hunters: switch only with the Improved Tracking talent, on or off")
-    say("/autotrack forget - in a dungeon or raid: forget the tracking remembered for it")
+    say("/autotrack forget - in a dungeon, raid or battleground: forget the tracking remembered for it")
     say("/autotrack info - what the addon reads: the talent and the trackings that are on")
     say("/autotrack welcome - what the addon does and how to use it")
     say("Key binding: Game Menu > Options > Keybindings > AddOns.")
@@ -1180,7 +1280,7 @@ end
 
 local function forget()
     if not inside then
-        say("Not in a dungeon or raid: nothing to forget here.")
+        say("Not in a dungeon, raid or battleground: nothing to forget here.")
     elseif not savedFor(inside) then
         say(("Nothing is remembered for %s."):format(inside.name))
     else
@@ -1211,6 +1311,7 @@ SlashCmdList.TRACKBYTARGET = function(msg)
     elseif cmd == "talent" then
         db.needTalent = not db.needTalent
         say("Only with the Improved Tracking talent: " .. onOff(db.needTalent) .. ".")
+        resumeDungeon()
         changed()
     elseif cmd == "forget" then
         forget()
@@ -1256,7 +1357,8 @@ pcall(frame.RegisterEvent, frame, "MINIMAP_UPDATE_TRACKING")
 -- as the loading screen began
 pcall(frame.RegisterEvent, frame, "ZONE_CHANGED_NEW_AREA")
 pcall(frame.RegisterEvent, frame, "PLAYER_LEAVING_WORLD")
--- alive again (a ghost back in the dungeon): its tracking
+-- died, and alive again (a ghost back in the dungeon, or at a battleground's graveyard): the place's tracking
+pcall(frame.RegisterEvent, frame, "PLAYER_DEAD")
 pcall(frame.RegisterEvent, frame, "PLAYER_ALIVE")
 pcall(frame.RegisterEvent, frame, "PLAYER_UNGHOST")
 -- your auras: Feign Death ends
@@ -1314,6 +1416,7 @@ frame:SetScript("OnEvent", function(_, event, arg1, arg2)
                 sampleOutside()
                 noteGather()
                 if not seenOn then noticeChanges() end
+                loginBack()
             end)
         end
         welcomeOnce()
@@ -1324,11 +1427,16 @@ frame:SetScript("OnEvent", function(_, event, arg1, arg2)
         if pendingAfterCombat or held then autoCheck() end
         restoreDungeon()
         tryLeave()
+        loginBack()
         if welcomeWaits then welcomeNow() end
+    elseif event == "PLAYER_DEAD" then
+        diedIn = inside
     elseif event == "PLAYER_ALIVE" or event == "PLAYER_UNGHOST" then
         -- PLAYER_ALIVE comes on the release too, still a ghost: the dead checks wait for PLAYER_UNGHOST
         tryLeave()
+        aliveAgain()
         restoreDungeon()
+        loginBack()
         changed()
     elseif event == "PLAYER_LEAVING_WORLD" then
         atLoadingScreen()
@@ -1339,21 +1447,40 @@ frame:SetScript("OnEvent", function(_, event, arg1, arg2)
             autoCheck()
             restoreDungeon()
             tryLeave()
+            loginBack()
             changed()
         end
     elseif event == "MINIMAP_UPDATE_TRACKING" then
-        noticeChanges()
+        local other = noticeChanges()
         noteGather()
-        if inside and inside.done then rememberDungeon() else restoreDungeon() end
+        -- paused (switching didn't run as you came in): only a creature tracking you pick there counts, not the
+        -- one still on from outside; and it stays once switching runs again
+        if inside and inside.paused and other and activeCreature() then inside.paused = nil end
+        if inside and inside.done and not inside.paused then
+            rememberDungeon()
+        elseif inside and not inside.done then
+            restoreDungeon()
+        end
         tryLeave() -- the menu is there now, after leaving
+        if other then loginWait = nil end -- one you pick right after logging in stays
+        loginBack() -- the menu is there now, after logging in
         readWayBack() -- outside: the way back of the next place
         changed()
     else
         if TALENT_EVENTS[event] then talent = nil end
-        -- PLAYER_ENTERING_WORLD: arg2 is true after a /reload
+        -- PLAYER_ENTERING_WORLD: arg1 is true after logging in, arg2 after a /reload
         if event == "PLAYER_ENTERING_WORLD" or event == "ZONE_CHANGED_NEW_AREA" then
             dungeonCheck(event == "PLAYER_ENTERING_WORLD" and arg2 == true)
         end
+        if event == "PLAYER_ENTERING_WORLD" and arg1 == true and not inside then
+            -- logged in outside: a creature tracking still on goes back to gathering, a moment later
+            local now = GetTime and GetTime()
+            loginWait = { notBefore = now and now + RESTORE_DELAY, giveUp = now and now + LEAVE_WAIT }
+            if now and C_Timer and C_Timer.After then C_Timer.After(RESTORE_DELAY + 0.1, loginBack) end
+            loginBack()
+        end
+        -- a spec with Improved Tracking, in a dungeon you came into without it: its tracking now
+        if TALENT_EVENTS[event] then resumeDungeon() end
         changed()
     end
 end)

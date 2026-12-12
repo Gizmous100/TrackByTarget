@@ -238,15 +238,17 @@ local function Create()
             else
                 s = GRAY .. (count == 1 and "1 place remembered" or (count .. " places remembered")) .. "|r"
             end
-            return "In dungeons and raids: the tracking you used there   " .. s
+            return "Dungeons, raids, battlegrounds: their own tracking   " .. s
         end,
-        { "Dungeons and raids", "There the game hides the target's creature type from addons, so switching by "
-            .. "target can't work. Instead: turn on a creature tracking in the minimap's tracking menu (or on the "
-            .. "floating button), and the "
-            .. "addon remembers it for that dungeon or raid and turns it on each time you come in. When you leave, "
+        { "Dungeons, raids and battlegrounds", "There the game hides the target's creature type from addons, so "
+            .. "switching by target can't work. Instead: turn on a creature tracking in the minimap's tracking menu "
+            .. "(or on the floating button), and the "
+            .. "addon remembers it for that dungeon or raid and turns it on each time you come in, and again when "
+            .. "you are alive after dying there. When you leave, "
             .. "it goes back as after a fight (below).\n\nA dungeon with wings (Dire Maul, Scarlet Monastery): "
-            .. "each entrance keeps its own, known by where you went in.\n\n/autotrack forget: forget the tracking "
-            .. "of the place you are in." },
+            .. "each entrance keeps its own, known by where you went in.\n\nBattlegrounds and arenas: Track "
+            .. "Humanoids goes on by itself, as the enemies are players. Pick another one there and it is "
+            .. "remembered for that battleground.\n\n/autotrack forget: forget the tracking of the place you are in." },
         function() return ns.db.perDungeon end, function(v) ns.Set("perDungeon", v) end)
     y = y + ROW
     MakeCheck(28, y, "Chat message when the tracking changes", nil,
@@ -257,7 +259,7 @@ local function Create()
         function() return not ns.db.minimapHide end, function(v) ns.MinimapButton.SetShown(v) end)
     y = y + ROW
     MakeCheck(28, y, "Floating button: hover it to pick a tracking",
-        { "Floating button", "In dungeons and raids, where you pick the tracking yourself. Its icon is the tracking "
+        { "Floating button", "In dungeons, raids and battlegrounds. Its icon is the tracking "
             .. "on now. Hover it and the trackings this character knows open round it in a plus: gathering on the "
             .. "left, the creature types on the other arms. A click on one turns it on, as the minimap's menu does: "
             .. "it stays after the fight, and in a dungeon or raid it is remembered there.\n\nClick the button: this "
@@ -267,7 +269,7 @@ local function Create()
     -- under it, pushed in: where it shows
     MakeCheck(48, y, "Outside dungeons and raids too",
         { "Floating button everywhere", "Show the floating button in the open world and in towns too, not only in "
-            .. "dungeons and raids." },
+            .. "dungeons, raids and battlegrounds." },
         function() return ns.db.floatEverywhere end, function(v) ns.Set("floatEverywhere", v) end)
     y = y + 24
     CardEnd()

@@ -36,6 +36,7 @@ Type `/autotrack` in game, or click the minimap button.
   - or it stays on the creature tracking.
 
   Only a tracking the addon turned on is changed back. One you chose yourself stays.
+- **After logging in** outside a dungeon, raid or battleground, a creature tracking still on from the last session goes back to gathering the same way, a moment after the loading screen. A `/reload` keeps what is on.
 - **Hunters: only with Improved Tracking.** By default a hunter's automatic switching runs only while the Improved Tracking talent (Survival) is taken. Other classes don't have this talent, so for them it changes nothing. If the game doesn't show your talents, the addon switches as without this check.
 
 ## Dungeons and raids: you pick the tracking, once
@@ -43,12 +44,20 @@ Type `/autotrack` in game, or click the minimap button.
 Inside, the game hides every target's creature type from addons, so no addon can switch by target there. Instead:
 
 1. **Inside, open the minimap's tracking menu and turn on the tracking you want** (Track Undead, Track Humanoids...), or pick it on the [floating button](#the-floating-button). In a place with nothing remembered yet, a panel at the top of the screen reminds you.
-2. The addon remembers it for that dungeon or raid. **Each time you come in, it goes on by itself** (if you come in fighting, after the fight).
+2. The addon remembers it for that dungeon or raid. **Each time you come in, it goes on by itself** (if you come in fighting, after the fight), and again when you are alive after dying there, if dying took it off.
 3. When you leave, it goes back as after a fight (above). A gathering you turned on inside stays.
 
 **A dungeon with wings** (Dire Maul, Scarlet Monastery): pick once in each wing. Each entrance keeps its own tracking. The addon knows the wing by where you stood outside as you went in. If you were summoned in, or came in by an entrance with nothing remembered yet, the dungeon's last tracking goes on.
 
 `/autotrack forget` forgets the tracking of the place you are in.
+
+## Battlegrounds and arenas: Track Humanoids
+
+The enemies there are players, and players are humanoids. So **as you come into a battleground or arena, Track Humanoids goes on by itself**, a moment after the loading screen (if you come in fighting, after the fight). There the addon doesn't switch by target, and the tracking stays on after each fight. **After dying, it goes on again** once you are alive at the graveyard. When you leave, it goes back as after a fight (above).
+
+Pick another creature tracking in a battleground and the addon remembers it for that battleground, as in a dungeon. `/autotrack forget` brings back Track Humanoids. The window's check box **Dungeons, raids, battlegrounds** turns this off too.
+
+Track Humanoids is a hunter's tracking (a druid has it only in Cat Form). Other characters get no change in battlegrounds.
 
 ## The window
 
@@ -65,7 +74,7 @@ The minimap button: left-click opens the window, right-click turns automatic swi
 
 ## The floating button
 
-A button you can put anywhere on the screen. **It shows in dungeons and raids**, where you pick the tracking yourself. The window's check box **Outside dungeons and raids too** shows it everywhere. Its icon is the tracking that is on now. **Hover it and it opens into a plus:** the trackings your character knows lie round it, gathering on the left arm and the creature types on the other three. **Click one to turn it on**, without the minimap's menu. It is your pick, as in the menu: it stays after the fight, and in a dungeon or raid it is remembered for the place. In combat the game doesn't let addons change the tracking, so a click says so, and so does the tracking's tooltip.
+A button you can put anywhere on the screen. **It shows in dungeons, raids and battlegrounds**, where you pick the tracking yourself. The window's check box **Outside dungeons and raids too** shows it everywhere. Its icon is the tracking that is on now. **Hover it and it opens into a plus:** the trackings your character knows lie round it, gathering on the left arm and the creature types on the other three. **Click one to turn it on**, without the minimap's menu. It is your pick, as in the menu: it stays after the fight, and in a dungeon or raid it is remembered for the place. In combat the game doesn't let addons change the tracking, so a click says so, and so does the tracking's tooltip.
 
 It starts in the middle of the screen, a little under your character. A click on the button opens the window. **Shift+drag** moves it (without Shift it stays put). A check box in the window, or `/autotrack button`, turns it off or on.
 
