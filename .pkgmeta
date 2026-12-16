@@ -9,3 +9,9 @@ manual-changelog:
 ignore:
   - README.md
   - tests
+  - tools
+
+# CurseForge shows it on the file as an optional dependency: DungeonNav (Dungeon Maps Navigation, project 1833468)
+# tells where you are inside a dungeon, for the bosses' rooms.
+optional-dependencies:
+  - dungeon-maps-navigation

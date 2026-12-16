@@ -3,6 +3,7 @@
 <p><strong>Track By Target</strong> turns on the tracking for your target's creature type, and after the fight goes back to your gathering.</p>
 <p>Type <code>/autotrack</code> or click the minimap button.</p>
 <p><strong>&#9888; In dungeons and raids you pick the tracking yourself, once.</strong> There the game hides the target's type from addons. The three steps are under <em>Dungeons and raids</em> below.</p>
+<p><strong>&#9888; For everything to work in dungeons, install <a href="https://www.curseforge.com/wow/addons/dungeon-maps-navigation">DungeonNav</a> (Dungeon Maps Navigation) too.</strong> The game doesn't tell addons where you are inside a dungeon. DungeonNav works it out, and Track By Target uses it to turn on a boss's tracking as you come near its room. Without DungeonNav the rest works, but you pick a boss's tracking yourself before each pull.</p>
 
 <h2>How it works</h2>
 <ul>
@@ -22,12 +23,39 @@
 <h2>Dungeons and raids: you pick the tracking, once</h2>
 <p>Inside, the game hides every target's creature type from addons, so no addon can switch by target there. Instead:</p>
 <ol>
-<li><strong>Inside, open the minimap's tracking menu and turn on the tracking you want</strong> (Track Undead, Track Humanoids...), or pick it on the floating button (see <em>The floating button</em> below). In a place with nothing remembered yet, a panel at the top of the screen reminds you.</li>
+<li><strong>Inside, open the minimap's tracking menu and turn on the tracking you want</strong> (Track Undead, Track Humanoids...), or pick it on the floating button (see <em>The floating button</em> below). In a place with nothing remembered yet (and nothing built in, see below), a panel at the top of the screen reminds you.</li>
 <li>Track By Target remembers it for that dungeon or raid. <strong>Each time you come in, it goes on by itself</strong> (if you come in fighting, after the fight), and again when you are alive after dying there.</li>
 <li>When you leave, it goes back as after a fight (below). A gathering you turned on inside stays.</li>
 </ol>
-<p><strong>A dungeon with wings</strong> (Dire Maul, Scarlet Monastery): pick once in each wing. Each entrance keeps its own tracking, known by where you went in.</p>
-<p><code>/autotrack forget</code> forgets the tracking of the place you are in.</p>
+<p><strong>Built in: some places and bosses come with the addon</strong>, from its author's runs, so you needn't pick there. Their tracking goes on the first time too:</p>
+<ul>
+<li>Stratholme, Scholomance and Razorfen Downs: Track Undead.</li>
+<li>Blackrock Depths, Scarlet Monastery and Gnomeregan: Track Humanoids.</li>
+<li>Dire Maul: Track Elementals. Its North wing (the ogres) gets Track Humanoids, by its entrance or by the Dungeon Finder.</li>
+<li>Bosses of another type than their place: Maleki the Pallid (Stratholme), Doctor Theolen Krastinov and Instructor Malicia (Scholomance) get Track Humanoids, and Bloodmage Thalnos (Scarlet Monastery) Track Undead. With DungeonNav (below), the first three switch near their rooms from the first run on.</li>
+</ul>
+<p>A tracking you pick there replaces the built-in one for you, and is saved apart from it. <code>/autotrack forget</code> brings the built-in one back. The built-in ones go by creature type, so each class gets its own tracking of that type. The window, <strong>Bosses</strong> and <code>/autotrack info</code> mark them <em>built in</em>.</p>
+<p><strong>A dungeon with wings</strong> (Dire Maul, Scarlet Monastery): pick once in each wing. Each entrance keeps its own tracking, known by where you went in. In a Dungeon Finder group the addon also knows the wing by the Dungeon Finder's ID, even when the Dungeon Finder teleports you in.</p>
+<p><strong>Bosses: their own tracking.</strong> A boss can be another type than the rest of the place, for example a dragon in a dungeon full of humanoids. The game tells addons when a boss fight starts and ends, but only once it has started. In a fight addons can't change the tracking, so you pick the boss's tracking yourself: right before the pull, or during the fight. The addon then:</p>
+<ul>
+<li>remembers it for that boss, not for the place. The place's tracking stays as it was.</li>
+<li>once a boss has its own tracking, the place's tracking on at its pull doesn't replace it: you forgot to switch. A tracking you pick during the fight does replace it.</li>
+<li>after the kill, turns the place's tracking back on once the fight is over.</li>
+<li>after a wipe, turns the boss's tracking on for the next pull, once you are alive again. This works after running back in as a ghost too.</li>
+</ul>
+<p><strong>Forgot to switch before the pull?</strong> Set the boss's tracking without fighting it again. In the settings window, <strong>Bosses</strong> lists the bosses remembered, by place. Each one has an icon for each creature tracking your character knows, and the boss's own is lit. Click another icon to make that tracking the boss's, or <strong>Forget</strong> to forget the boss. In chat: <code>/autotrack boss maleki humanoids</code>. A part of the boss's name is enough. The type is one of beasts, dragonkin, demons, elementals, giants, undead, humanoids. <code>/autotrack boss</code> lists the bosses remembered (in a dungeon, its own). <code>/autotrack boss maleki forget</code> forgets one, and its next pull remembers the tracking on then.</p>
+<p>A tracking you picked and then fought trash with stays the place's.</p>
+<p><strong>The boss's tracking as you come near its room: this needs the DungeonNav addon.</strong> The game doesn't tell addons where you are inside a dungeon. <strong>DungeonNav</strong> (<em>Dungeon Maps Navigation</em>, a separate addon with maps of the dungeons) works it out while its map is open on the screen, and Track By Target uses its position. Without DungeonNav, or with its map closed, none of this happens, and you pick the boss's tracking yourself as above.</p>
+<p>You don't need DungeonNav's big window for this. Its <strong>overlay map</strong> is enough: a see-through map over the game, and clicks pass through it. <strong>Track By Target turns it on for you</strong> as you come into a dungeon or raid that DungeonNav has a map of, if it is off. <em>Shift+M</em> hides it until the next time in. The box <strong>Turn on DungeonNav's overlay map in dungeons</strong> in the window turns this off, and also turns off the overlay map if the addon turned it on. Once on, DungeonNav itself shows it in each dungeon. Hold Alt over it to move it or make it smaller, and DungeonNav's settings can make it more see-through. One thing to know: while it shows, DungeonNav hides the on-screen arrow to a tracked quest or waypoint.</p>
+<p>With DungeonNav and its map open:</p>
+<ul>
+<li>At each boss's pull, the addon remembers where you stood.</li>
+<li>The next time you come within about 40 yards of that spot, on the same floor and out of a fight, the boss's tracking goes on by itself.</li>
+<li>If you go more than 60 yards away without fighting the boss, the place's tracking comes back.</li>
+<li>A boss killed in this run switches nothing any more.</li>
+<li>The first fight with each boss only teaches the addon where it is. A built-in boss's room is known already.</li>
+</ul>
+<p><code>/autotrack forget</code> forgets the tracking you picked for the place you are in, and for its bosses. The built-in ones stay.</p>
 
 <h2>Battlegrounds and arenas: Track Humanoids</h2>
 <p>The enemies there are players, and players are humanoids. So <strong>as you come into a battleground or arena, Track Humanoids goes on by itself</strong>. There the addon doesn't switch by target, and the tracking stays on after each fight. <strong>After dying, it goes on again</strong> once you are alive at the graveyard. When you leave, it goes back as after a fight (below). Pick another creature tracking in a battleground and it is remembered for that battleground. Track Humanoids is a hunter's tracking (a druid has it only in Cat Form).</p>
@@ -51,6 +79,8 @@
 <h2>The window</h2>
 <ul>
 <li><strong>Switching:</strong> automatic switching, the Improved Tracking check, the dungeons' own tracking, chat messages, the minimap button, the floating button.</li>
+<li><strong>Bosses:</strong> a panel beside the window with the bosses remembered, by place, the one you are in first. Click an icon to change a boss's tracking, or <strong>Forget</strong> to forget the boss. A built-in boss says <em>built in</em> there instead: click another icon to replace it with yours.</li>
+<li><strong>Turn on DungeonNav's overlay map in dungeons:</strong> for the bosses' rooms (see above). It shows whether the overlay map is on, or that DungeonNav isn't loaded.</li>
 <li><strong>Creature types:</strong> which tracking it may turn on by itself. A green name: your character knows that tracking. A gray one: it doesn't.</li>
 <li><strong>After the fight:</strong> stay, back to the gathering from before, Find Herbs, or Find Minerals.</li>
 <li><strong>Track target now:</strong> the tracking for your target's type right away, friendly and dead targets too. Also a key binding: <em>Options &gt; Keybindings &gt; AddOns</em>.</li>
@@ -72,8 +102,9 @@
 <tr><td><code>/autotrack minimap</code></td><td>minimap button on or off</td></tr>
 <tr><td><code>/autotrack button</code></td><td>floating button on or off</td></tr>
 <tr><td><code>/autotrack talent</code></td><td>hunters: switch only with Improved Tracking, on or off</td></tr>
-<tr><td><code>/autotrack forget</code></td><td>in a dungeon or raid: forget the tracking remembered for it</td></tr>
-<tr><td><code>/autotrack info</code></td><td>what the addon reads: the talent, the trackings that are on, the dungeon, the target</td></tr>
+<tr><td><code>/autotrack forget</code></td><td>in a dungeon, raid or battleground: forget the tracking you picked for it and its bosses (the built-in ones stay)</td></tr>
+<tr><td><code>/autotrack boss</code></td><td>the bosses remembered; <code>/autotrack boss &lt;name&gt; &lt;type&gt;</code> sets one's tracking (e.g. <code>maleki humanoids</code>), <code>/autotrack boss &lt;name&gt; forget</code> forgets it</td></tr>
+<tr><td><code>/autotrack info</code></td><td>what the addon reads: the talent, the trackings that are on, the dungeon, the last boss, the target</td></tr>
 <tr><td><code>/autotrack welcome</code></td><td>what the addon does and how to use it</td></tr>
 <tr><td><code>/autotrack help</code></td><td>list the commands</td></tr>
 </tbody>

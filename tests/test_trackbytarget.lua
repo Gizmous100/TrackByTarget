@@ -114,6 +114,14 @@ local function check(text)
     error("no check box: " .. text)
 end
 
+-- the button of the welcome window, the settings window or its bosses panel with this text
+local function button(text)
+    for _, f in ipairs(frames) do
+        if f.kind == "Button" and f.text == text then return f end
+    end
+    error("no button: " .. text)
+end
+
 -- a shown text of the window that has `text`
 local function shownText(text)
     for _, o in ipairs(objects) do
@@ -173,7 +181,10 @@ C_Minimap = {
     SetTracking = function(i, on)
         if state.combat or state.refuse then error("ADDON_ACTION_BLOCKED") end
         state.sets = state.sets + 1
-        if state.ignore then return end -- the game takes the call and casts nothing
+        if state.ignore then -- the game takes the call and casts nothing (state.says: its red message)
+            if state.says then fire("UI_ERROR_MESSAGE", 50, state.says) end
+            return
+        end
         state.sets = state.sets - 1
         for _, t in ipairs(tracking) do if not t.other then t.active = false end end
         tracking[i].active = on
@@ -213,13 +224,14 @@ local function pickByHand(name)
     fire("MINIMAP_UPDATE_TRACKING")
 end
 
--- The place you are in: GetInstanceInfo's name, type and map ID (8th value). nil: the open world.
+-- The place you are in: GetInstanceInfo's name, type, map ID (8th value) and the Dungeon Finder's ID (10th: lfg, in
+-- a group it made). nil: the open world.
 local RUINS = { name = "Ruins of Lordaeron", id = 2999 }
 local HALL = { name = "Hall of Thanes", id = 2998 }
 function GetInstanceInfo()
     local i = state.instance
-    if not i then return "Eastern Kingdoms", "none", 0, "", 0, 0, false, 0 end
-    return i.name, i.type or "party", 1, "Normal", 5, 0, false, i.id
+    if not i then return "Eastern Kingdoms", "none", 0, "", 0, 0, false, 0, 0, nil end
+    return i.name, i.type or "party", 1, "Normal", 5, 0, false, i.id, 5, i.lfg
 end
 
 -- a loading screen into a place (nil: out of it); reload: after a /reload
@@ -329,6 +341,10 @@ local function tocFiles()
 end
 local FILES = tocFiles()
 
+-- The built-in places and bosses: Data.lua's (realBuiltIn, for its own test), or what the test gives (useBuiltIn); none
+-- unless it does, so the other tests see only what they remember.
+local realBuiltIn, testBuiltIn, addonNS
+
 local function load(savedDB)
     frames, objects = {}, {}
     TrackByTargetDB = savedDB
@@ -337,11 +353,13 @@ local function load(savedDB)
     UISpecialFrames = {}
     -- each load must define them again
     for _, g in ipairs({ "TrackByTarget_Now", "TrackByTarget_OnCompartmentClick", "TrackByTargetFrame",
-        "TrackByTargetMinimapButton", "TrackByTargetWelcome", "TrackByTargetReminder", "TrackByTargetFloat" }) do
+        "TrackByTargetMinimapButton", "TrackByTargetWelcome", "TrackByTargetReminder", "TrackByTargetFloat",
+        "TrackByTargetBosses" }) do
         rawset(_G, g, nil)
     end
     local ns = {}
     for _, file in ipairs(FILES) do assert(loadfile(addonDir .. "/" .. file))("TrackByTarget", ns) end
+    realBuiltIn, ns.BUILT_IN, addonNS = ns.BUILT_IN, testBuiltIn, ns
     fire("ADDON_LOADED", "SomeOtherAddon")
     fire("ADDON_LOADED", "TrackByTarget")
     fire("PLAYER_LOGIN")
@@ -355,6 +373,11 @@ local passed, failed = 0, 0
 local function test(name, fn)
     resetTracking(); resetLog(); resetState()
     rawset(_G, "GetTime", nil); rawset(_G, "C_Timer", nil) -- no timers unless the test asks (useTimers)
+    -- DungeonNav not loaded unless the test asks (navLoaded, overlayLoaded)
+    for _, g in ipairs({ "DungeonNavLocator", "DungeonNavDB", "DungeonNavData", "DungeonNav_Overlay" }) do
+        rawset(_G, g, nil)
+    end
+    testBuiltIn = nil
     load(nil)
     local ok, err = pcall(fn)
     if ok then passed = passed + 1; realPrint("PASS  " .. name)
@@ -667,6 +690,70 @@ test("wings: no more than 8 entrances are kept, the oldest goes", function()
     assert(#doors == 8 and doors[1].x == 1000, #doors)
 end)
 
+-- Dire Maul in a group of the Dungeon Finder: it teleports you in (no door), and its ID says the wing
+local DM_EAST = { name = "Dire Maul", id = 429, lfg = 33 }
+local DM_NORTH = { name = "Dire Maul", id = 429, lfg = 37 }
+
+test("wings by the Dungeon Finder: teleported in, each wing keeps its own tracking", function()
+    enter(DM_EAST)
+    pickByHand("Track Beasts")
+    enter(nil)
+    enter(DM_NORTH)
+    assert(active() == "Track Beasts", active()) -- a wing with nothing remembered: the place's last tracking
+    pickByHand("Track Humanoids")
+    enter(nil)
+    enter(DM_EAST)
+    assert(active() == "Track Beasts", active())
+    SlashCmdList.TRACKBYTARGET("info")
+    assert(logHas("dungeon: Dire Maul (map 429, entrance unknown, Dungeon Finder wing 33): remembered Track Beasts"),
+        said())
+    enter(nil)
+    enter(DM_NORTH)
+    assert(active() == "Track Humanoids", active())
+    local wings = TrackByTargetDB.dungeons[429].wings
+    assert(wings[33].name == "Track Beasts" and wings[37].name == "Track Humanoids", "wings not kept")
+end)
+
+test("wings by the Dungeon Finder: an entrance you know comes first; a new one, the Dungeon Finder's wing", function()
+    enterBy(DM_EAST, EAST)
+    pickByHand("Track Beasts")
+    enter(nil)
+    enter(DM_NORTH)
+    pickByHand("Track Humanoids") -- the place's last one now
+    enter(nil)
+    enterBy(DM_EAST, { c = 1, x = -4028, y = 124 }) -- East's other portal, far from the first
+    assert(active() == "Track Beasts", active())
+    SlashCmdList.TRACKBYTARGET("info")
+    assert(logHas("(map 429, a new entrance, Dungeon Finder wing 33)"), said())
+    enter(nil)
+    local door = TrackByTargetDB.dungeons[429].doors[1]
+    door.spellID, door.name = 19884, "Track Undead" -- the door's own, not the wing's
+    enterBy(DM_EAST, EAST)
+    assert(active() == "Track Undead", active())
+end)
+
+test("wings by the Dungeon Finder: its ID shown only after the loading screen is used too", function()
+    enter(DM_EAST)
+    pickByHand("Track Beasts")
+    enter(nil)
+    enter(DM_NORTH)
+    pickByHand("Track Humanoids")
+    enter(nil)
+    state.instance = { name = "Dire Maul", id = 429 } -- no ID yet
+    fire("PLAYER_ENTERING_WORLD", false, false)
+    state.instance = DM_EAST
+    fire("ZONE_CHANGED_NEW_AREA")
+    fire("MINIMAP_UPDATE_TRACKING")
+    SlashCmdList.TRACKBYTARGET("info")
+    assert(logHas("Dungeon Finder wing 33"), said())
+end)
+
+test("wings by the Dungeon Finder: a battleground's ID is no wing", function()
+    enter({ name = "Warsong Gulch", id = 489, type = "pvp", lfg = 999 })
+    pickByHand("Track Beasts")
+    assert(TrackByTargetDB.dungeons[489].wings == nil, "a battleground wing")
+end)
+
 test("dungeon: its tracking goes on 2 seconds after the loading screen, said once it is on", function()
     useTimers()
     TrackByTargetDB.dungeons[2999] = UNDEAD
@@ -684,18 +771,67 @@ test("dungeon: its tracking goes on 2 seconds after the loading screen, said onc
     assert(logHas("dungeon, on coming in: Track Undead on"), said())
 end)
 
-test("dungeon: the game takes the switch and does nothing: the addon says so", function()
+test("dungeon: the game takes the switch and does nothing: tried 3 times, then the addon says so", function()
+    useTimers()
+    TrackByTargetDB.dungeons[2999] = UNDEAD
+    state.ignore = true
+    state.says = "Spell is not ready yet."
+    enter(RUINS)
+    wait(2.2)
+    wait(1.5)
+    assert(state.sets == 1 and not logHas("didn't turn on"), said()) -- nothing said yet: it tries again
+    SlashCmdList.TRACKBYTARGET("info")
+    assert(logHas("dungeon, on coming in: Track Undead not on after try 1 of 3; the game said: Spell is not ready "
+        .. "yet.: trying again"), said())
+    wait(3.1)
+    assert(state.sets == 2, state.sets)
+    wait(1.5)
+    wait(3.1)
+    assert(state.sets == 3, state.sets)
+    wait(1.5)
+    assert(active() == "Find Herbs", active())
+    assert(logHas("Ruins of Lordaeron: the game didn't turn on Track Undead."), said())
+    assert(not logHas("as last time here"), said())
+    wait(10)
+    assert(state.sets == 3, "a 4th try")
+    SlashCmdList.TRACKBYTARGET("info")
+    assert(logHas("dungeon, on coming in: Track Undead not turned on by the game (3 tries; the game said: Spell is "
+        .. "not ready yet.)"), said())
+    assert(logHas("Track Undead (came into Ruins of Lordaeron, try 3)"), said())
+end)
+
+test("dungeon: the game does nothing the first time: the second try turns it on", function()
     useTimers()
     TrackByTargetDB.dungeons[2999] = UNDEAD
     state.ignore = true
     enter(RUINS)
     wait(2.2)
+    state.ignore = false
     wait(1.5)
     assert(active() == "Find Herbs", active())
-    assert(logHas("Ruins of Lordaeron: the game didn't turn on Track Undead."), said())
-    assert(not logHas("as last time here"), said())
+    wait(3.1)
+    assert(active() == "Track Undead", active())
+    wait(1.5)
+    assert(logHas("Ruins of Lordaeron: Track Undead, as last time here."), said())
+    assert(not logHas("didn't turn on"), said())
     SlashCmdList.TRACKBYTARGET("info")
-    assert(logHas("dungeon, on coming in: Track Undead not turned on by the game"), said())
+    assert(logHas("dungeon, on coming in: Track Undead on, at try 2"), said())
+end)
+
+test("dungeon: a tracking you pick by hand before the next try stays, and is remembered", function()
+    useTimers()
+    TrackByTargetDB.dungeons[2999] = { spellID = 19884, name = "Track Undead", zone = "Ruins of Lordaeron" }
+    state.ignore = true
+    enter(RUINS)
+    fire("MINIMAP_UPDATE_TRACKING") -- the first look
+    wait(2.2)
+    wait(1.5)
+    state.ignore = false
+    pickByHand("Track Beasts")
+    wait(10)
+    assert(active() == "Track Beasts" and state.sets == 1, active())
+    assert(TrackByTargetDB.dungeons[2999].name == "Track Beasts", TrackByTargetDB.dungeons[2999].name)
+    assert(not logHas("didn't turn on"), said())
 end)
 
 test("dungeon: each place keeps its own tracking", function()
@@ -1085,6 +1221,42 @@ test("battleground: alive again, a moment later, as after a loading screen", fun
     assert(active() == "Track Humanoids", active())
 end)
 
+test("battleground: alive again, the game does nothing the first time: Track Humanoids at the next try", function()
+    useTimers()
+    enter(GULCH)
+    wait(2.2)
+    wait(1.5)
+    die()
+    state.playerDead = false
+    fire("PLAYER_UNGHOST")
+    state.ignore = true -- as in Alterac Valley once
+    wait(2.2)
+    assert(active() == nil and state.sets == 2, active())
+    state.ignore = false
+    wait(1.5)
+    assert(not logHas("didn't turn on"), said())
+    wait(3.1)
+    assert(active() == "Track Humanoids", active())
+    wait(1.5)
+    assert(logHas("Warsong Gulch: Track Humanoids again, after dying."), said())
+    SlashCmdList.TRACKBYTARGET("info")
+    assert(logHas("dungeon, on coming in: Track Humanoids on again, after dying, at try 2"), said())
+    assert(logHas("Track Humanoids (alive again in Warsong Gulch, try 2)"), said())
+end)
+
+test("battleground: died right after coming in: the check of the first switch says nothing", function()
+    useTimers()
+    enter(GULCH)
+    wait(2.2)
+    die()
+    state.playerDead = false
+    fire("PLAYER_UNGHOST")
+    wait(1.5) -- the first switch's check: Track Humanoids is off, but alive again turns it on anew
+    assert(not logHas("didn't turn on"), said())
+    wait(1)
+    assert(active() == "Track Humanoids", active())
+end)
+
 test("battleground: the tracking still on after dying: nothing to do", function()
     enter(GULCH)
     die(true)
@@ -1120,6 +1292,741 @@ test("died outside: being alive again in the open world changes nothing", functi
     state.playerDead = false
     fire("PLAYER_UNGHOST")
     assert(state.sets == 0, "switched")
+end)
+
+------------------------------------------------------------------------------------------------ bosses
+-- A boss fight in the place you are in: the game says it starts (in the fight) and ends (killed, or a wipe).
+local GOREFANG = 3001
+local function pull(id, name)
+    state.combat = true
+    fire("ENCOUNTER_START", id, name or "Gorefang", 1, 5)
+end
+local function bossEnd(killed, id)
+    fire("ENCOUNTER_END", id or GOREFANG, "Gorefang", 1, 5, killed and 1 or 0)
+end
+local function fightOver()
+    state.combat = false
+    fire("PLAYER_REGEN_ENABLED")
+end
+local function undeadRuins() return { spellID = 19884, name = "Track Undead", zone = "Ruins of Lordaeron" } end
+
+test("boss: picked right before the pull, it is the boss's, not the place's; killed, the place's again", function()
+    TrackByTargetDB.dungeons[2999] = undeadRuins()
+    enter(RUINS)
+    pickByHand("Track Beasts")
+    assert(TrackByTargetDB.dungeons[2999].name == "Track Beasts", "not remembered for the place first")
+    pull(GOREFANG)
+    assert(TrackByTargetDB.dungeons[2999].name == "Track Undead", TrackByTargetDB.dungeons[2999].name)
+    local b = TrackByTargetDB.bosses[GOREFANG]
+    assert(b and b.name == "Track Beasts" and b.boss == "Gorefang" and b.place == 2999, b and b.name)
+    assert(logHas("Ruins of Lordaeron: Track Beasts remembered for Gorefang, not for the whole place."), said())
+    bossEnd(true)
+    assert(active() == "Track Beasts", "switched in combat")
+    fightOver()
+    assert(active() == "Track Undead", active())
+    assert(logHas("Ruins of Lordaeron: Track Undead again, after Gorefang."), said())
+    SlashCmdList.TRACKBYTARGET("info")
+    assert(logHas("boss: last Gorefang (encounter 3001): killed; remembered here: Gorefang - Track Beasts"), said())
+    assert(logHas("Track Undead (killed Gorefang)"), said())
+end)
+
+test("boss: picked in the boss fight, it is the boss's; the place keeps its own", function()
+    TrackByTargetDB.dungeons[2999] = undeadRuins()
+    enter(RUINS)
+    pull(GOREFANG)
+    assert(TrackByTargetDB.bosses[GOREFANG].name == "Track Undead", "the one on at the pull isn't the boss's")
+    assert(not logHas("remembered for"), said()) -- the place's: nothing to say
+    pickByHand("Track Beasts")
+    assert(TrackByTargetDB.bosses[GOREFANG].name == "Track Beasts", TrackByTargetDB.bosses[GOREFANG].name)
+    assert(TrackByTargetDB.dungeons[2999].name == "Track Undead", TrackByTargetDB.dungeons[2999].name)
+    assert(logHas("Ruins of Lordaeron: Track Beasts remembered for Gorefang."), said())
+    SlashCmdList.TRACKBYTARGET("info")
+    assert(logHas("boss: last Gorefang (encounter 3001): fight on"), said())
+end)
+
+test("boss: with its own, pulled with the place's on (you forgot to switch): it keeps its own", function()
+    TrackByTargetDB.dungeons[2999] = undeadRuins()
+    TrackByTargetDB.bosses[3002] = { spellID = 19883, name = "Track Humanoids", boss = "Maleki the Pallid",
+        place = 2999, zone = "Ruins of Lordaeron" }
+    enter(RUINS)
+    pull(3002, "Maleki the Pallid")
+    assert(TrackByTargetDB.bosses[3002].name == "Track Humanoids", TrackByTargetDB.bosses[3002].name)
+    assert(logHas("Ruins of Lordaeron: Track Humanoids stays remembered for Maleki the Pallid (Track Undead, on now, "
+        .. "is the place's)."), said())
+    -- picked in the fight: a choice, the place's too
+    pickByHand("Track Beasts")
+    assert(TrackByTargetDB.bosses[3002].name == "Track Beasts", TrackByTargetDB.bosses[3002].name)
+    pickByHand("Track Undead")
+    assert(TrackByTargetDB.bosses[3002].name == "Track Undead", TrackByTargetDB.bosses[3002].name)
+end)
+
+test("boss: picked for trash and fought with, it stays the place's at the next boss", function()
+    TrackByTargetDB.dungeons[2999] = undeadRuins()
+    enter(RUINS)
+    pickByHand("Track Beasts")
+    state.combat = true
+    fightOver() -- a pack of beasts
+    pull(GOREFANG)
+    assert(TrackByTargetDB.dungeons[2999].name == "Track Beasts", TrackByTargetDB.dungeons[2999].name)
+    bossEnd(true)
+    fightOver()
+    assert(active() == "Track Beasts", active()) -- the place's: nothing to change back
+end)
+
+test("boss: a wipe: alive again, the boss's tracking for the next pull; killed then, the place's", function()
+    useTimers()
+    TrackByTargetDB.dungeons[2999] = undeadRuins()
+    enter(RUINS)
+    wait(3.7)
+    pickByHand("Track Beasts")
+    pull(GOREFANG)
+    die()
+    bossEnd(false)
+    fightOver()
+    assert(active() == nil, active())
+    state.playerDead = false
+    fire("PLAYER_ALIVE") -- resurrected where you fell
+    assert(active() == nil, "switched at once")
+    wait(2.2)
+    assert(active() == "Track Beasts", active())
+    wait(1.5)
+    assert(logHas("Ruins of Lordaeron: Track Beasts, for the next pull of Gorefang."), said())
+    assert(TrackByTargetDB.dungeons[2999].name == "Track Undead", "the boss's became the place's")
+    SlashCmdList.TRACKBYTARGET("info")
+    assert(logHas("boss: last Gorefang (encounter 3001): wipe: Track Beasts for the next pull"), said())
+    assert(logHas("dungeon, on coming in: Track Beasts on, for the next pull of Gorefang"), said())
+    pull(GOREFANG)
+    bossEnd(true)
+    fightOver()
+    assert(active() == "Track Undead", active())
+end)
+
+test("boss: a wipe, released and ran back in as a ghost: the boss's tracking", function()
+    TrackByTargetDB.dungeons[2999] = undeadRuins()
+    enter(RUINS)
+    pull(GOREFANG)
+    pickByHand("Track Beasts")
+    die()
+    bossEnd(false)
+    fightOver()
+    enter(nil) -- released: the graveyard outside
+    enter(RUINS) -- back in as a ghost
+    assert(active() == nil, active())
+    state.playerDead = false
+    fire("PLAYER_UNGHOST")
+    assert(active() == "Track Beasts", active())
+end)
+
+test("boss: a wipe with the boss's tracking still on, or the same as the place's: nothing changes", function()
+    TrackByTargetDB.dungeons[2999] = undeadRuins()
+    enter(RUINS)
+    pull(GOREFANG)
+    pickByHand("Track Beasts")
+    state.sets = 0
+    bossEnd(false) -- you lived (Feign Death)
+    fightOver()
+    assert(active() == "Track Beasts" and state.sets == 0, active())
+    pull(3002, "Tendris")
+    pickByHand("Track Undead") -- Tendris's: the place's own
+    assert(TrackByTargetDB.bosses[3002].name == "Track Undead", TrackByTargetDB.bosses[3002].name)
+    die()
+    bossEnd(false, 3002)
+    fightOver()
+    state.playerDead = false
+    fire("PLAYER_ALIVE")
+    assert(active() == "Track Undead", active())
+    assert(logHas("Ruins of Lordaeron: Track Undead again, after dying."), said())
+end)
+
+test("boss: killed with a tracking on that isn't a creature type's: it stays", function()
+    TrackByTargetDB.dungeons[2999] = undeadRuins()
+    enter(RUINS)
+    pull(GOREFANG)
+    pickByHand("Track Hidden")
+    bossEnd(true)
+    fightOver()
+    assert(active() == "Track Hidden", active())
+end)
+
+test("boss: leaving with a boss's tracking on: back to gathering, as with the place's", function()
+    TrackByTargetDB.dungeons[2999] = undeadRuins()
+    enter(RUINS)
+    pull(GOREFANG)
+    pickByHand("Track Beasts")
+    bossEnd(false)
+    fightOver()
+    enter(nil)
+    assert(active() == "Find Herbs", active())
+end)
+
+test("boss: /autotrack forget forgets the place's bosses too", function()
+    TrackByTargetDB.dungeons[2999] = undeadRuins()
+    TrackByTargetDB.bosses[9999] = { spellID = 19883, name = "Track Humanoids", boss = "Elsewhere", place = 2998 }
+    enter(RUINS)
+    pull(GOREFANG)
+    pickByHand("Track Beasts")
+    bossEnd(true)
+    fightOver()
+    SlashCmdList.TRACKBYTARGET("forget")
+    assert(logHas("Ruins of Lordaeron: forgotten, with 1 boss."), said())
+    assert(TrackByTargetDB.bosses[GOREFANG] == nil and TrackByTargetDB.bosses[9999] ~= nil, "wrong bosses forgotten")
+    assert(TrackByTargetDB.dungeons[2999] == nil, "the place not forgotten")
+end)
+
+-- DungeonNav (another addon) loaded: while its map is open it finds where you are in a dungeon (state.nav:
+-- { x, y, z }, yards; nil: its map closed), and lends it as DungeonNavLocator.Get does.
+local function navLoaded()
+    DungeonNavLocator = {
+        Get = function()
+            local p = state.nav
+            if p then return p.x, p.y, p.z, 0, 0, 0, 5 end
+        end,
+        IsRunning = function() return state.nav ~= nil end,
+    }
+end
+-- a run with DungeonNav and the ticker: the first fight with Gorefang, by Track Beasts, pulled at 100, 200, 10, and
+-- killed
+local SPOT = { x = 100, y = 200, z = 10 }
+local function bossRun()
+    useTimers()
+    load(nil)
+    navLoaded()
+    TrackByTargetDB.dungeons[2999] = undeadRuins()
+    enter(RUINS)
+    wait(3.7)
+    state.nav = SPOT
+    pickByHand("Track Beasts")
+    pull(GOREFANG)
+    bossEnd(true)
+    fightOver()
+end
+
+test("boss room (DungeonNav): the spot of the pull is learned; the next run, near it, the boss's tracking", function()
+    bossRun()
+    local b = TrackByTargetDB.bosses[GOREFANG]
+    assert(b.pos and b.pos.x == 100 and b.pos.y == 200 and b.pos.z == 10, "no spot")
+    assert(active() == "Track Undead", active())
+    wait(1)
+    assert(active() == "Track Undead", "switched near a boss killed in this run")
+    state.nav = nil
+    enter(nil)
+    enter(RUINS) -- a new run
+    wait(3.7)
+    state.nav = { x = 300, y = 200, z = 10 }
+    wait(1)
+    assert(active() == "Track Undead", active())
+    state.nav = { x = 130, y = 210, z = 11 } -- 32 yards from the spot
+    wait(1)
+    assert(active() == "Track Beasts", active())
+    wait(1.5)
+    assert(logHas("Ruins of Lordaeron: Track Beasts, near Gorefang."), said())
+    assert(TrackByTargetDB.dungeons[2999].name == "Track Undead", "the boss's became the place's")
+    SlashCmdList.TRACKBYTARGET("info")
+    assert(logHas("boss room (needs DungeonNav, its map open): you are at 130, 210, 11; near Gorefang"), said())
+    assert(logHas("remembered here: Gorefang - Track Beasts (room known)"), said())
+    state.nav = { x = 150, y = 200, z = 10 } -- 50 yards: still near
+    wait(1)
+    assert(active() == "Track Beasts", active())
+    state.nav = { x = 200, y = 200, z = 10 } -- 100 yards: away
+    wait(1)
+    assert(active() == "Track Undead", active())
+    wait(1.5)
+    assert(logHas("Ruins of Lordaeron: Track Undead again, away from Gorefang."), said())
+end)
+
+test("boss room (DungeonNav): the spot on another floor switches nothing", function()
+    bossRun()
+    enter(nil)
+    enter(RUINS)
+    wait(3.7)
+    state.nav = { x = 100, y = 200, z = 40 }
+    wait(1)
+    assert(active() == "Track Undead", active())
+end)
+
+test("boss room (DungeonNav): back in as a ghost, a boss killed in this run switches nothing", function()
+    bossRun()
+    die() -- on the trash after it
+    enter(nil) -- released
+    enter(RUINS) -- back in as a ghost
+    state.playerDead = false
+    fire("PLAYER_UNGHOST")
+    wait(3.7)
+    assert(active() == "Track Undead", active())
+    state.nav = SPOT
+    wait(1)
+    assert(active() == "Track Undead", "switched near a boss killed in this run")
+end)
+
+test("boss room (DungeonNav): one you pick near it stays when you go away", function()
+    bossRun()
+    enter(nil)
+    enter(RUINS)
+    wait(3.7)
+    state.nav = SPOT
+    wait(1)
+    assert(active() == "Track Beasts", active())
+    pickByHand("Track Hidden")
+    state.nav = { x = 300, y = 200, z = 10 }
+    wait(1)
+    assert(active() == "Track Hidden", active())
+end)
+
+test("boss room: without DungeonNav, or with its map closed, info says why there is no position", function()
+    TrackByTargetDB.dungeons[2999] = undeadRuins()
+    enter(RUINS)
+    SlashCmdList.TRACKBYTARGET("info")
+    assert(logHas("boss room (needs DungeonNav, its map open): no position - DungeonNav isn't loaded"), said())
+    navLoaded()
+    SlashCmdList.TRACKBYTARGET("info")
+    assert(logHas("no position - DungeonNav's map isn't open (its window, or its overlay map: Shift+M; it finds "
+        .. "you only then)"), said())
+    -- changed in an update of DungeonNav: no position, nothing breaks
+    DungeonNavLocator = { Get = function() error("changed") end, IsRunning = function() return true end }
+    SlashCmdList.TRACKBYTARGET("info")
+    assert(logHas("no position - DungeonNav hasn't found you yet"), said())
+end)
+
+-- DungeonNav's overlay map: its saved setting (DungeonNavDB.overlay.on), its maps (DungeonNavData, by map ID: the
+-- Ruins only) and its key's toggle, as DungeonNav has them.
+local function overlayLoaded()
+    DungeonNavDB = { overlay = { on = false } }
+    DungeonNavData = { [2999] = {} }
+    DungeonNav_Overlay = function() DungeonNavDB.overlay.on = not DungeonNavDB.overlay.on end
+end
+local OVERLAY_BOX = "Turn on DungeonNav's overlay map in dungeons"
+
+test("DungeonNav's overlay map: on, coming into a dungeon it has a map of; hidden by hand, till the next time in",
+    function()
+        overlayLoaded()
+        TrackByTargetDB.dungeons[2999] = undeadRuins()
+        enter(GULCH)
+        assert(not DungeonNavDB.overlay.on, "on in a battleground")
+        enter(nil)
+        enter(HALL) -- DungeonNav has no map of it
+        assert(not DungeonNavDB.overlay.on, "on with no map")
+        enter(nil)
+        enter(RUINS)
+        assert(DungeonNavDB.overlay.on, "not on")
+        assert(logHas("DungeonNav's overlay map on: with it the addon knows where you are"), said())
+        DungeonNav_Overlay() -- its key: hidden
+        enter(RUINS, true) -- a /reload
+        assert(not DungeonNavDB.overlay.on, "on again in the same visit")
+        enter(nil)
+        enter(RUINS)
+        assert(DungeonNavDB.overlay.on, "not on the next time in")
+    end)
+
+test("DungeonNav's overlay map: the window's box; unticked, the one the addon turned on goes off", function()
+    overlayLoaded()
+    enter(RUINS)
+    SlashCmdList.TRACKBYTARGET("")
+    assert(check(OVERLAY_BOX).checked and check(OVERLAY_BOX).Text.text:find("|cff5ad75aon|r", 1, true),
+        check(OVERLAY_BOX).Text.text)
+    click(check(OVERLAY_BOX))
+    assert(TrackByTargetDB.navOverlay == false and not DungeonNavDB.overlay.on, "not off")
+    enter(nil)
+    enter(RUINS)
+    assert(not DungeonNavDB.overlay.on, "on though unticked")
+    click(check(OVERLAY_BOX)) -- ticked in the dungeon: on now
+    assert(DungeonNavDB.overlay.on, "not on when ticked")
+    -- turned on by the player: ticking and unticking leaves it on
+    click(check(OVERLAY_BOX))
+    DungeonNav_Overlay()
+    click(check(OVERLAY_BOX))
+    click(check(OVERLAY_BOX))
+    assert(DungeonNavDB.overlay.on, "the player's own turned off")
+end)
+
+test("DungeonNav's overlay map: not loaded, or its locating off: the box says so, nothing breaks", function()
+    enter(RUINS)
+    SlashCmdList.TRACKBYTARGET("")
+    assert(check(OVERLAY_BOX).Text.text:find("DungeonNav isn't loaded", 1, true), check(OVERLAY_BOX).Text.text)
+    overlayLoaded()
+    DungeonNavDB.locate = false
+    enter(nil)
+    enter(RUINS)
+    assert(not DungeonNavDB.overlay.on, "on with its locating off")
+    SlashCmdList.TRACKBYTARGET("")
+    SlashCmdList.TRACKBYTARGET("")
+    assert(check(OVERLAY_BOX).Text.text:find("its locating is off", 1, true), check(OVERLAY_BOX).Text.text)
+end)
+
+test("DungeonNav's overlay map in info: its state, who turned it on, whether the addon turns it on", function()
+    local function infoSays(text)
+        resetLog()
+        SlashCmdList.TRACKBYTARGET("info")
+        assert(logHas("DungeonNav overlay map: " .. text), said())
+    end
+    infoSays("DungeonNav isn't loaded")
+    overlayLoaded()
+    infoSays("off; this addon turns it on as you next come into a dungeon or raid DungeonNav has a map of")
+    enter(RUINS)
+    infoSays("on (turned on by this addon)")
+    enter(nil)
+    enter(HALL)
+    infoSays("on (turned on by this addon); DungeonNav has no map of this place")
+    SlashCmdList.TRACKBYTARGET("")
+    click(check(OVERLAY_BOX)) -- unticked outside a mapped place: its setting off
+    infoSays("off; DungeonNav has no map of this place; this addon doesn't turn it on "
+        .. "(the box in the settings window)")
+    click(check(OVERLAY_BOX))
+    DungeonNav_Overlay() -- turned on by the player
+    infoSays("on (not by this addon); DungeonNav has no map of this place")
+    enter(nil)
+    TrackByTargetDB.perDungeon = false
+    infoSays("on (not by this addon); this addon doesn't turn it on (tracking per dungeon is off)")
+    DungeonNavDB.locate = false
+    infoSays("left alone: DungeonNav's locating is off (its settings)")
+end)
+
+test("boss: none seen yet in info; none in a battleground; a hidden name is the encounter's number", function()
+    SlashCmdList.TRACKBYTARGET("info")
+    assert(logHas("boss: none seen yet"), said())
+    enter(GULCH)
+    pull(GOREFANG)
+    assert(next(TrackByTargetDB.bosses) == nil, "a battleground's boss")
+    state.combat = false
+    enter(nil)
+    TrackByTargetDB.dungeons[2999] = undeadRuins()
+    enter(RUINS)
+    state.secret = "Gorefang"
+    pull(GOREFANG)
+    assert(TrackByTargetDB.bosses[GOREFANG].boss == "boss 3001", TrackByTargetDB.bosses[GOREFANG].boss)
+end)
+
+test("/autotrack boss: the bosses here; a boss's tracking set by type, without a fight; one forgotten", function()
+    TrackByTargetDB.dungeons[2999] = undeadRuins()
+    TrackByTargetDB.bosses[9999] = { spellID = 19883, name = "Track Humanoids", boss = "Elsewhere", place = 2998,
+        zone = "Other Place" }
+    enter(RUINS)
+    pull(3002, "Maleki the Pallid") -- forgot to switch before the pull: Track Undead is his
+    bossEnd(true, 3002)
+    fightOver()
+    SlashCmdList.TRACKBYTARGET("boss")
+    assert(logHas("Ruins of Lordaeron: Maleki the Pallid - Track Undead."), said())
+    assert(not logHas("Elsewhere"), "another place's boss listed")
+    state.sets = 0
+    SlashCmdList.TRACKBYTARGET("boss Maleki Humanoids")
+    local b = TrackByTargetDB.bosses[3002]
+    assert(b.name == "Track Humanoids" and b.spellID == 19883 and b.boss == "Maleki the Pallid" and b.place == 2999,
+        b.name)
+    assert(logHas("Ruins of Lordaeron: Track Humanoids remembered for Maleki the Pallid."), said())
+    assert(state.sets == 0 and active() == "Track Undead", "switched")
+    assert(TrackByTargetDB.dungeons[2999].name == "Track Undead", "the place's changed")
+    SlashCmdList.TRACKBYTARGET("boss maleki the pallid track undead") -- as the menu names it
+    assert(TrackByTargetDB.bosses[3002].name == "Track Undead", TrackByTargetDB.bosses[3002].name)
+    SlashCmdList.TRACKBYTARGET("boss maleki forget")
+    assert(TrackByTargetDB.bosses[3002] == nil, "not forgotten")
+    assert(logHas("Ruins of Lordaeron: Maleki the Pallid forgotten."), said())
+end)
+
+test("/autotrack boss: outside, all; a name not known; two names alike; a type not in the menu", function()
+    local function undead(boss) return { spellID = 19884, name = "Track Undead", boss = boss, place = 2999,
+        zone = "Ruins of Lordaeron" } end
+    TrackByTargetDB.bosses[3002] = undead("Maleki the Pallid")
+    TrackByTargetDB.bosses[3003] = undead("Magistrate Barthilas")
+    TrackByTargetDB.bosses[9999] = { spellID = 19883, name = "Track Humanoids", boss = "Elsewhere", place = 2998,
+        zone = "Other Place" }
+    SlashCmdList.TRACKBYTARGET("boss")
+    assert(logHas("Other Place: Elsewhere - Track Humanoids."), said())
+    assert(logHas("Ruins of Lordaeron: Magistrate Barthilas - Track Undead; Maleki the Pallid - Track Undead."),
+        said())
+    SlashCmdList.TRACKBYTARGET("boss nobody humanoids")
+    assert(logHas('No boss remembered by the name "nobody".'), said())
+    SlashCmdList.TRACKBYTARGET("boss ma humanoids")
+    assert(logHas("Which one? Magistrate Barthilas (Ruins of Lordaeron), Maleki the Pallid (Ruins of Lordaeron)."),
+        said())
+    SlashCmdList.TRACKBYTARGET("boss maleki giants")
+    assert(logHas("Track Giants isn't in the minimap's tracking menu now"), said())
+    assert(TrackByTargetDB.bosses[3002].name == "Track Undead", TrackByTargetDB.bosses[3002].name)
+    SlashCmdList.TRACKBYTARGET("boss maleki")
+    assert(logHas("Ruins of Lordaeron, Maleki the Pallid: Track Undead."), said())
+end)
+
+test("/autotrack boss: after a wipe, the new one goes on for the next pull; forgotten, the place's", function()
+    TrackByTargetDB.dungeons[2999] = undeadRuins()
+    enter(RUINS)
+    pull(GOREFANG)
+    pickByHand("Track Beasts")
+    bossEnd(false) -- you lived: Track Beasts stays on for the next pull
+    fightOver()
+    SlashCmdList.TRACKBYTARGET("boss gorefang humanoids")
+    assert(active() == "Track Humanoids", active())
+    SlashCmdList.TRACKBYTARGET("boss gorefang forget")
+    assert(active() == "Track Undead", active())
+end)
+
+-- The settings window's bosses panel: its rows shown now, by the boss's name: { frame, icons = { [tracking] = icon } }
+local function bossRows()
+    local out = {}
+    for _, f in ipairs(frames) do
+        if f.kind == "Frame" and rawget(f, "entry") and rawget(f, "icons") and f.shown then
+            local r = { frame = f, icons = {} }
+            for _, i in ipairs(f.icons) do
+                if i.shown then r.icons[i.trackName] = i end
+            end
+            out[f.entry.boss] = r
+        end
+    end
+    return out
+end
+
+test("window: Bosses lists them by place, yours first; an icon sets a boss's tracking; Forget forgets it", function()
+    TrackByTargetDB.dungeons[2999] = undeadRuins()
+    TrackByTargetDB.bosses[9999] = { spellID = 19883, name = "Track Humanoids", boss = "Elsewhere", place = 2998,
+        zone = "Another Place" }
+    enter(RUINS)
+    pull(3002, "Maleki the Pallid") -- forgot to switch before the pull: Track Undead is his
+    bossEnd(true, 3002)
+    fightOver()
+    SlashCmdList.TRACKBYTARGET("")
+    assert(shownText("2 remembered, 1 here"), "no count beside the button")
+    click(button("Bosses"))
+    assert(rawget(_G, "TrackByTargetBosses"):IsShown(), "no panel")
+    assert(shownText("Ruins of Lordaeron|cff8c8c8c   you are here|r") and shownText("Another Place"), "no places")
+    local maleki, other = bossRows()["Maleki the Pallid"], bossRows()["Elsewhere"]
+    assert(maleki and other, "a boss missing")
+    assert(maleki.frame.point[5] > other.frame.point[5], "the place you are in isn't first")
+    -- an icon for each creature tracking this character has (not Track Hidden); the boss's lit
+    assert(maleki.icons["Track Beasts"] and maleki.icons["Track Humanoids"] and not maleki.icons["Track Hidden"],
+        "wrong icons")
+    local undead, humanoids = maleki.icons["Track Undead"], maleki.icons["Track Humanoids"]
+    assert(undead.on and not undead.icon.desaturated and not humanoids.on and humanoids.icon.desaturated, "not lit")
+    click(humanoids)
+    assert(TrackByTargetDB.bosses[3002].name == "Track Humanoids", TrackByTargetDB.bosses[3002].name)
+    assert(logHas("Ruins of Lordaeron: Track Humanoids remembered for Maleki the Pallid."), said())
+    assert(bossRows()["Maleki the Pallid"].icons["Track Humanoids"].on, "the panel not refreshed")
+    assert(active() == "Track Undead", "switched")
+    click(bossRows()["Elsewhere"].frame.forget)
+    assert(TrackByTargetDB.bosses[9999] == nil, "not forgotten")
+    assert(not bossRows()["Elsewhere"], "still listed")
+    assert(shownText("1 remembered, 1 here"), "the count not refreshed")
+end)
+
+test("window: Bosses with none remembered says how one is; its button closes it again", function()
+    SlashCmdList.TRACKBYTARGET("")
+    assert(shownText("none remembered yet"), "no count")
+    click(button("Bosses"))
+    local none
+    for _, o in ipairs(objects) do
+        if type(o.text) == "string" and o.text:find("No boss remembered yet.", 1, true) then none = o end
+    end
+    assert(none and none.shown, "nothing says there is none")
+    assert(next(bossRows()) == nil, "a row")
+    local panel = rawget(_G, "TrackByTargetBosses")
+    assert(panel.point[1] == "BOTTOMLEFT" and panel.point[3] == "BOTTOMRIGHT", "not on the window's right")
+    click(button("Bosses"))
+    assert(not panel:IsShown(), "not closed")
+    -- the window near the screen's right edge: the panel goes on its left
+    win().GetRight = function() return 1000 end
+    UIParent.GetRight = function() return 1365 end
+    click(button("Bosses"))
+    assert(panel.point[1] == "BOTTOMRIGHT" and panel.point[3] == "BOTTOMLEFT", "off the screen")
+end)
+
+------------------------------------------------------------------------------------------------ built in
+-- Built in, as Data.lua has them: the Ruins with Track Undead; Dire Maul with Track Beasts, its North entrance and
+-- Dungeon Finder wing 37 with Track Humanoids; Gorefang with Track Beasts, its room at SPOT. For this test and its
+-- loads.
+local function useBuiltIn()
+    testBuiltIn = {
+        dungeons = {
+            [2999] = { zone = "Ruins of Lordaeron", type = 6 },
+            [429] = { zone = "Dire Maul", type = 1, doors = { { c = 1, x = -3520, y = 1100, type = 7 } },
+                wings = { [37] = { type = 7 } } },
+        },
+        bosses = {
+            [GOREFANG] = { boss = "Gorefang", place = 2999, zone = "Ruins of Lordaeron", type = 1,
+                pos = { x = 100, y = 200, z = 10 } },
+        },
+    }
+    addonNS.BUILT_IN = testBuiltIn
+end
+
+test("built in: the place's tracking goes on the first time, no reminder; yours replaces it, saved apart", function()
+    useBuiltIn()
+    enter(RUINS)
+    assert(active() == "Track Undead", active())
+    assert(logHas("Ruins of Lordaeron: Track Undead, built into the addon for this place (one you pick here "
+        .. "replaces it)."), said())
+    assert(not reminderShown(), "reminded")
+    assert(TrackByTargetDB.dungeons[2999] == nil, "saved as yours")
+    SlashCmdList.TRACKBYTARGET("info")
+    assert(logHas("dungeon: Ruins of Lordaeron (map 2999, entrance unknown): built in Track Undead (until you pick "
+        .. "another here); 0 place(s) remembered, 2 more built in"), said())
+    SlashCmdList.TRACKBYTARGET("")
+    assert(shownText("here: Track Undead (built in)"), "the window doesn't say it")
+    pickByHand("Track Humanoids")
+    assert(TrackByTargetDB.dungeons[2999].name == "Track Humanoids", "yours not saved")
+    assert(testBuiltIn.dungeons[2999].type == 6 and testBuiltIn.dungeons[2999].name == nil, "the built-in one changed")
+    enter(nil)
+    enter(RUINS)
+    assert(active() == "Track Humanoids", active())
+    SlashCmdList.TRACKBYTARGET("forget")
+    assert(logHas("Ruins of Lordaeron: forgotten. The next creature tracking you turn on here is remembered. Till "
+        .. "then the built-in Track Undead counts here."), said())
+    SlashCmdList.TRACKBYTARGET("forget")
+    assert(logHas("Nothing you picked is remembered for Ruins of Lordaeron. Built into the addon here: Track Undead; "
+        .. "a creature tracking you turn on here replaces it."), said())
+    enter(nil)
+    SlashCmdList.TRACKBYTARGET("")
+    SlashCmdList.TRACKBYTARGET("")
+    assert(shownText("0 places remembered, 2 more built in"), "the window's count")
+    enter(RUINS)
+    assert(active() == "Track Undead", active())
+end)
+
+test("built in: by creature type, so a druid's Track Humanoids (another spell) goes on too", function()
+    useBuiltIn()
+    tracking[indexOf("Track Humanoids")].spellID = 5225
+    enterBy(DM, NORTH)
+    assert(active() == "Track Humanoids", active())
+end)
+
+test("built in: Dire Maul's North entrance and wing have their own; your pick for the entrance counts first",
+    function()
+        useBuiltIn()
+        enterBy(DM, EAST)
+        assert(active() == "Track Beasts", active()) -- the place's
+        enter(nil)
+        enterBy(DM, NORTH)
+        assert(active() == "Track Humanoids", active())
+        SlashCmdList.TRACKBYTARGET("info")
+        assert(logHas("(map 429, a built-in entrance)"), said())
+        enter(nil)
+        enter(DM_NORTH) -- teleported in by the Dungeon Finder
+        assert(active() == "Track Humanoids", active())
+        SlashCmdList.TRACKBYTARGET("info")
+        assert(logHas("(map 429, entrance unknown, Dungeon Finder wing 37 (built in))"), said())
+        -- yours for the place doesn't beat the built-in entrance; yours for that entrance does
+        enter(nil)
+        enterBy(DM, EAST)
+        pickByHand("Track Undead")
+        enter(nil)
+        enterBy(DM, NORTH)
+        assert(active() == "Track Humanoids", active())
+        pickByHand("Track Beasts")
+        enter(nil)
+        enterBy(DM, NORTH)
+        assert(active() == "Track Beasts", active())
+    end)
+
+test("built in: a boss's tracking goes on near its room the first time; kept at a pull with the place's on",
+    function()
+        useTimers()
+        useBuiltIn()
+        load(nil)
+        navLoaded()
+        enter(RUINS)
+        wait(3.7)
+        assert(active() == "Track Undead", active())
+        state.nav = { x = 130, y = 210, z = 11 } -- 32 yards from its room
+        wait(1)
+        assert(active() == "Track Beasts", active())
+        wait(1.5)
+        assert(logHas("Ruins of Lordaeron: Track Beasts, near Gorefang."), said())
+        pickByHand("Track Undead") -- the place's, at the pull
+        pull(GOREFANG)
+        assert(logHas("Ruins of Lordaeron: Track Beasts stays remembered for Gorefang (Track Undead, on now, is the "
+            .. "place's)."), said())
+        bossEnd(true)
+        fightOver()
+        assert(TrackByTargetDB.bosses[GOREFANG] == nil and TrackByTargetDB.dungeons[2999] == nil, "saved as yours")
+        local spot = testBuiltIn.bosses[GOREFANG].pos
+        assert(spot.x == 100 and spot.y == 200 and spot.z == 10, "the built-in room changed")
+    end)
+
+test("built in: Bosses and /autotrack boss show it; yours replaces it; forgotten, the built-in one again", function()
+    useBuiltIn()
+    enter(RUINS)
+    SlashCmdList.TRACKBYTARGET("boss")
+    assert(logHas("Ruins of Lordaeron: Gorefang - Track Beasts (built in) (room known)."), said())
+    SlashCmdList.TRACKBYTARGET("")
+    assert(shownText("1 remembered, 1 here"), "no count")
+    click(button("Bosses"))
+    local row = bossRows()["Gorefang"]
+    assert(row and row.icons["Track Beasts"].on, "not lit")
+    assert(not row.frame.forget.shown and row.frame.builtIn.shown, "Forget for a built-in one")
+    SlashCmdList.TRACKBYTARGET("boss gorefang forget")
+    assert(logHas("Ruins of Lordaeron: Track Beasts for Gorefang is built into the addon. It can't be forgotten"),
+        said())
+    click(row.icons["Track Humanoids"])
+    local b = TrackByTargetDB.bosses[GOREFANG]
+    assert(b and b.name == "Track Humanoids" and b.pos and b.pos.x == 100, "not yours")
+    assert(b.pos ~= testBuiltIn.bosses[GOREFANG].pos, "the built-in room is yours now")
+    row = bossRows()["Gorefang"]
+    assert(row.frame.forget.shown and not row.frame.builtIn.shown, "no Forget for yours")
+    click(row.frame.forget)
+    assert(TrackByTargetDB.bosses[GOREFANG] == nil, "not forgotten")
+    assert(logHas("Ruins of Lordaeron: yours for Gorefang forgotten; the built-in Track Beasts counts for it again."),
+        said())
+    -- yours the same as the built-in one: none of yours is kept
+    SlashCmdList.TRACKBYTARGET("boss gorefang humanoids")
+    SlashCmdList.TRACKBYTARGET("boss gorefang beasts")
+    assert(TrackByTargetDB.bosses[GOREFANG] == nil, "a copy of the built-in one kept")
+    -- nor at a pull with it on: picked right before, the place gets its own back
+    pickByHand("Track Beasts")
+    pull(GOREFANG)
+    bossEnd(true)
+    fightOver()
+    assert(TrackByTargetDB.bosses[GOREFANG] == nil, "saved at the pull")
+    assert(TrackByTargetDB.dungeons[2999] == nil, "the pick before the pull kept for the place")
+end)
+
+test("Data.lua: each built-in place and boss is whole, by creature type; the left-out places aren't there", function()
+    local data = realBuiltIn
+    assert(type(data) == "table" and type(data.dungeons) == "table" and type(data.bosses) == "table", "no data")
+    local types = {}
+    for _, t in ipairs(addonNS.TYPES) do types[t.id] = true end
+    local places = 0
+    for id, p in pairs(data.dungeons) do
+        places = places + 1
+        assert(type(id) == "number" and type(p.zone) == "string" and types[p.type], "place " .. tostring(id))
+        for _, d in ipairs(p.doors or {}) do
+            assert(type(d.c) == "number" and type(d.x) == "number" and type(d.y) == "number" and types[d.type]
+                and d.type ~= p.type, "an entrance of " .. p.zone)
+        end
+        for lfg, w in pairs(p.wings or {}) do
+            assert(type(lfg) == "number" and types[w.type] and w.type ~= p.type, "a wing of " .. p.zone)
+        end
+    end
+    assert(places > 0, "no place")
+    for id, b in pairs(data.bosses) do
+        assert(type(id) == "number" and type(b.boss) == "string" and type(b.place) == "number"
+            and type(b.zone) == "string" and types[b.type], "boss " .. tostring(id))
+        local p = data.dungeons[b.place]
+        assert(not (p and p.type == b.type), b.boss .. " has its place's tracking")
+        if b.pos then
+            assert(type(b.pos.x) == "number" and type(b.pos.y) == "number" and type(b.pos.z) == "number", b.boss)
+        end
+    end
+    assert(not data.dungeons[2959] and not data.dungeons[2974], "a left-out place")
+    -- in the game: Stratholme's Track Undead the first time
+    testBuiltIn = data
+    addonNS.BUILT_IN = data
+    enter({ name = "Stratholme", id = 329 })
+    assert(active() == "Track Undead", active())
+end)
+
+test("/autotrack boss: near its room (DungeonNav), the new one goes on now; forgotten, the place's", function()
+    bossRun()
+    enter(nil)
+    enter(RUINS)
+    wait(3.7)
+    state.nav = SPOT
+    wait(1)
+    assert(active() == "Track Beasts", active())
+    SlashCmdList.TRACKBYTARGET("boss gorefang humanoids")
+    assert(active() == "Track Humanoids", active())
+    wait(1)
+    assert(active() == "Track Humanoids", active())
+    SlashCmdList.TRACKBYTARGET("boss gorefang forget")
+    assert(active() == "Track Undead", active())
+    wait(1.5)
+    assert(logHas("Ruins of Lordaeron: Track Undead again, away from Gorefang."), said())
+    wait(1)
+    assert(active() == "Track Undead", active())
 end)
 
 ------------------------------------------------------------------------------------------------ logging in
@@ -1294,7 +2201,7 @@ test("/autotrack forget: the place's tracking is forgotten", function()
     assert(logHas("Not in a dungeon, raid or battleground"), said())
     enter(RUINS)
     SlashCmdList.TRACKBYTARGET("forget")
-    assert(logHas("Nothing is remembered for Ruins of Lordaeron."), said())
+    assert(logHas("Nothing you picked is remembered for Ruins of Lordaeron."), said())
     pickByHand("Track Undead")
     SlashCmdList.TRACKBYTARGET("forget")
     assert(logHas("Ruins of Lordaeron: forgotten."), said())
@@ -1927,6 +2834,21 @@ test("floating button: a click turns the tracking on; it is your pick, so it sta
     assert(logHas("Track Undead (floating button)"), said())
 end)
 
+test("floating button: picked while the addon waits to see the place's switch: no other try over it", function()
+    useTimers()
+    TrackByTargetDB.dungeons[2999] = { spellID = 19884, name = "Track Undead", zone = "Ruins of Lordaeron" }
+    state.ignore = true
+    enter(RUINS)
+    wait(2.2) -- the place's try: the game does nothing
+    state.ignore = false
+    pick("Track Hidden")
+    wait(10)
+    assert(active() == "Track Hidden" and state.sets == 2, active())
+    assert(not logHas("didn't turn on"), said())
+    SlashCmdList.TRACKBYTARGET("info")
+    assert(logHas("dungeon, on coming in: Track Undead not on: you picked another first"), said())
+end)
+
 test("floating button: a click on the tracking already on does nothing", function()
     everywhere()
     pick("Find Herbs")
@@ -2084,13 +3006,6 @@ end)
 
 ------------------------------------------------------------------------------------------------ welcome
 local function welcomeWin() return rawget(_G, "TrackByTargetWelcome") end
--- the button of the welcome window or the settings window with this text
-local function button(text)
-    for _, f in ipairs(frames) do
-        if f.kind == "Button" and f.text == text then return f end
-    end
-    error("no button: " .. text)
-end
 
 test("first login: the welcome window says what the addon does; once, not again next session", function()
     assert(welcomeWin() and welcomeWin():IsShown(), "no welcome window")
@@ -2101,7 +3016,10 @@ test("first login: the welcome window says what the addon does; once, not again 
     assert(shownText("1.|r  |cffffffffInside, open the minimap's tracking menu and turn on the tracking you want")
         and shownText("Each time you come in, it goes on by itself.") and shownText("pick once in each wing"),
         "the dungeon steps are missing")
-    assert(TrackByTargetDB.welcome == 1)
+    -- in the card, in its orange: DungeonNav, for it all to work
+    assert(shownText("|cffffa31fFor it all to work, install the DungeonNav addon|r (Dungeon Maps Navigation)"),
+        "no word of DungeonNav")
+    assert(TrackByTargetDB.welcome == 2)
     assert(#printed == 0, said()) -- a window, not chat
     load(TrackByTargetDB) -- the next session
     assert(welcomeWin() == nil, "shown again")
@@ -2110,6 +3028,13 @@ end)
 test("welcome: saved settings from before it (1.1) get it once too", function()
     load({ auto = true, after = "before" })
     assert(welcomeWin() and welcomeWin():IsShown(), "no welcome window")
+end)
+
+test("welcome: seen before DungeonNav was in it (1.4): once again", function()
+    load({ auto = true, after = "before", welcome = 1 })
+    assert(welcomeWin() and welcomeWin():IsShown(), "no welcome window")
+    load(TrackByTargetDB)
+    assert(welcomeWin() == nil, "shown again")
 end)
 
 test("welcome: a moment after the login, and not in a fight", function()

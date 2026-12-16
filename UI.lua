@@ -12,6 +12,7 @@ local GREEN = "|cff5ad75a"
 local ORANGE = "|cffffa31f"
 local RED = "|cffff5c5c"
 local frame, statusFS
+local bossFS -- beside the Bosses button: how many are remembered
 local checks = {} -- every check box: { cb, fs, get, text } (text: a function when the label changes)
 
 ------------------------------------------------------------------------------------------------ fonts
@@ -231,12 +232,14 @@ local function Create()
     -- dungeons: no switching by target there (the game hides the type), the place's own tracking instead
     MakeCheck(48, y,
         function()
-            local where, saved, count = ns.DungeonState()
+            local where, saved, count, builtIn, builtCount = ns.DungeonState()
             local s
             if where then
-                s = saved and (GREEN .. "here: " .. saved .. "|r") or (GRAY .. "here: none yet|r")
+                s = saved and (GREEN .. "here: " .. saved .. (builtIn and " (built in)" or "") .. "|r")
+                    or (GRAY .. "here: none yet|r")
             else
-                s = GRAY .. (count == 1 and "1 place remembered" or (count .. " places remembered")) .. "|r"
+                s = GRAY .. (count == 1 and "1 place remembered" or (count .. " places remembered"))
+                    .. (builtCount > 0 and (", %d more built in"):format(builtCount) or "") .. "|r"
             end
             return "Dungeons, raids, battlegrounds: their own tracking   " .. s
         end,
@@ -245,11 +248,55 @@ local function Create()
             .. "(or on the floating button), and the "
             .. "addon remembers it for that dungeon or raid and turns it on each time you come in, and again when "
             .. "you are alive after dying there. When you leave, "
-            .. "it goes back as after a fight (below).\n\nA dungeon with wings (Dire Maul, Scarlet Monastery): "
-            .. "each entrance keeps its own, known by where you went in.\n\nBattlegrounds and arenas: Track "
+            .. "it goes back as after a fight (below).\n\nBuilt in: some dungeons and bosses come with the addon, "
+            .. "from its author's runs. There the tracking goes on the first time too. One you pick there replaces "
+            .. "it for you.\n\nA dungeon with wings (Dire Maul, Scarlet Monastery): "
+            .. "each entrance keeps its own, known by where you went in (in a Dungeon Finder group also by the "
+            .. "Dungeon Finder's ID, when it teleports you in).\n\nBosses: the tracking on in a boss "
+            .. "fight (picked right before the pull or in it) is remembered for that boss, not for the place. "
+            .. "The place's own, on at the pull of a boss that has its own, doesn't replace it. "
+            .. "After the kill the place's goes back on; after a wipe the boss's goes on, for the next pull. "
+            .. "Forgot to switch before the pull: change it under Bosses (below), or /autotrack boss <name> <type>. "
+            .. "With the DungeonNav addon and its map open (it is needed for this: the game doesn't tell addons "
+            .. "where you are inside), the boss's tracking goes on as you come near its room, from the second "
+            .. "time on. Its see-through overlay map is enough: the addon turns it on as you come in (a box "
+            .. "below turns this off)."
+            .. "\n\nBattlegrounds and arenas: Track "
             .. "Humanoids goes on by itself, as the enemies are players. Pick another one there and it is "
-            .. "remembered for that battleground.\n\n/autotrack forget: forget the tracking of the place you are in." },
+            .. "remembered for that battleground.\n\n/autotrack forget: forget the tracking of the place you are in "
+            .. "and of its bosses." },
         function() return ns.db.perDungeon end, function(v) ns.Set("perDungeon", v) end)
+    y = y + ROW
+    -- under it, pushed in: the bosses' own trackings, in a panel beside the window
+    local bossBtn = MakeButton(f, "Bosses", 90, function() UI.ToggleBosses() end)
+    bossBtn:SetPoint("TOPLEFT", f, "TOPLEFT", 74, -y)
+    bossBtn:SetScript("OnEnter", function(self)
+        Tip(self, "Bosses", "The tracking remembered for each boss, by place. Change it there, if you forgot to "
+            .. "switch before the pull, or forget it.")
+    end)
+    bossBtn:SetScript("OnLeave", function() GameTooltip:Hide() end)
+    bossFS = f:CreateFontString(nil, "OVERLAY")
+    bossFS:SetFontObject(FONT.Small())
+    bossFS:SetPoint("LEFT", bossBtn, "RIGHT", 10, 0)
+    y = y + ROW
+    -- under it: DungeonNav's overlay map, which tells where you are for the bosses' rooms
+    MakeCheck(74, y,
+        function()
+            local s = ns.NavOverlay()
+            local state = s == "on" and (GREEN .. "on|r")
+                or s == "missing" and (ORANGE .. "DungeonNav isn't loaded|r")
+                or s == "noLocate" and (ORANGE .. "its locating is off|r")
+                or (GRAY .. "off now|r")
+            return "Turn on DungeonNav's overlay map in dungeons   " .. state
+        end,
+        { "DungeonNav's overlay map", "Coming into a dungeon or raid the DungeonNav addon has a map of, turn on "
+            .. "its see-through overlay map if it is off. While it shows, DungeonNav finds where you are, and this "
+            .. "addon uses that for the bosses' rooms: a boss's tracking goes on as you come near (the game "
+            .. "doesn't tell addons where you are inside). Clicks pass through it. Its key (Shift+M) hides it, "
+            .. "until the next time in. While it shows, DungeonNav hides the on-screen arrow to a tracked quest."
+            .. "\n\nUnticked: the addon leaves it alone, and turns it off if it turned it on.\n\n\"Its locating is "
+            .. "off\": DungeonNav's own settings have finding you turned off, so the overlay map can't help." },
+        function() return ns.db.navOverlay end, function(v) ns.SetNavOverlay(v) end)
     y = y + ROW
     MakeCheck(28, y, "Chat message when the tracking changes", nil,
         function() return ns.db.announce end, function(v) ns.Set("announce", v) end)
@@ -342,6 +389,223 @@ local function Create()
     return f
 end
 
+------------------------------------------------------------------------------------------------ bosses
+-- Beside the window: the bosses remembered, by place (the one you are in first). A row each: the boss, the creature
+-- trackings this character has as icons (lit: the boss's; a click on another makes it the boss's), and Forget.
+local BW = 470 -- the panel's width
+local LIST_W = BW - 50 -- its list, the scroll bar on the right
+local BOSS_ROW, ICON, ICON_GAP = 28, 22, 4
+local NAME_W = 160 -- the boss's name; the icons after it
+local UNKNOWN_ICON = "Interface\\Icons\\INV_Misc_QuestionMark"
+local panel, list, empty
+local heads, rows = {}, {} -- made as needed, kept for the next refresh
+
+local function HideTip() GameTooltip:Hide() end
+
+local function CreateBosses()
+    if panel then return panel end
+    local p = CreateFrame("Frame", "TrackByTargetBosses", frame, "BackdropTemplate")
+    panel = p
+    p:SetWidth(BW)
+    p:EnableMouse(true)
+    p:SetBackdrop({ bgFile = "Interface\\Buttons\\WHITE8x8", edgeFile = "Interface\\Buttons\\WHITE8x8", edgeSize = 1 })
+    p:SetBackdropColor(0.047, 0.055, 0.075, 0.97)
+    p:SetBackdropBorderColor(ACCENT[1], ACCENT[2], ACCENT[3], 0.8)
+    local title = p:CreateFontString(nil, "OVERLAY")
+    title:SetFontObject(FONT.Title())
+    title:SetPoint("TOPLEFT", 16, -14)
+    title:SetText("Bosses")
+    local close = CreateFrame("Button", nil, p, "UIPanelCloseButton")
+    close:SetPoint("TOPRIGHT", -2, -2)
+    close:SetScript("OnClick", function() p:Hide() end)
+    local sub = p:CreateFontString(nil, "OVERLAY")
+    sub:SetFontObject(FONT.Small())
+    sub:SetPoint("TOPLEFT", 18, -44)
+    sub:SetWidth(BW - 36)
+    sub:SetJustifyH("LEFT")
+    sub:SetText("The tracking on in a boss's fight is remembered for it: its icon is lit. Click another to change "
+        .. "it, if you forgot to switch before the pull. Forget: its next pull remembers it anew. Built in: the "
+        .. "addon's, until you pick another.")
+    local top = 44 + sub:GetStringHeight() + 12
+    local scroll = CreateFrame("ScrollFrame", nil, p, "UIPanelScrollFrameTemplate")
+    scroll:SetPoint("TOPLEFT", 16, -top)
+    scroll:SetPoint("BOTTOMRIGHT", -34, 14)
+    list = CreateFrame("Frame", nil, scroll)
+    list:SetSize(LIST_W, 1)
+    scroll:SetScrollChild(list)
+    empty = list:CreateFontString(nil, "OVERLAY")
+    empty:SetFontObject(FONT.Body())
+    empty:SetPoint("TOPLEFT", 2, -4)
+    empty:SetWidth(LIST_W - 4)
+    empty:SetJustifyH("LEFT")
+    empty:SetText("No boss remembered yet. A boss is remembered at its pull, with the creature tracking on in its "
+        .. "fight. That works in dungeons and raids, not in battlegrounds.")
+    p:SetScript("OnShow", function()
+        -- beside the window, on the right; on the left when the screen ends there (the window opens in the middle)
+        p:ClearAllPoints()
+        local right, screen = frame:GetRight(), UIParent:GetRight()
+        if right and screen and right + 6 + BW > screen then
+            p:SetPoint("TOPRIGHT", frame, "TOPLEFT", -6, 0)
+            p:SetPoint("BOTTOMRIGHT", frame, "BOTTOMLEFT", -6, 0)
+        else
+            p:SetPoint("TOPLEFT", frame, "TOPRIGHT", 6, 0)
+            p:SetPoint("BOTTOMLEFT", frame, "BOTTOMRIGHT", 6, 0)
+        end
+        UI.RefreshBosses()
+    end)
+    p:Hide()
+    return p
+end
+
+-- A place's name over its bosses.
+local function Head(i)
+    if heads[i] then return heads[i] end
+    local fs = list:CreateFontString(nil, "OVERLAY")
+    fs:SetFontObject(FONT.Section())
+    fs:SetWidth(LIST_W - 4)
+    fs:SetJustifyH("LEFT")
+    fs:SetWordWrap(false)
+    heads[i] = fs
+    return fs
+end
+
+local function IconTip(self)
+    Tip(self, self.trackName, self.on and ("Remembered for %s."):format(self.bossName)
+        or ("Click: remember it for %s instead."):format(self.bossName))
+end
+
+-- A creature tracking's icon in a boss's row.
+local function Icon(row, j)
+    if row.icons[j] then return row.icons[j] end
+    local b = CreateFrame("Button", nil, row, "BackdropTemplate")
+    b:SetSize(ICON, ICON)
+    b:SetPoint("LEFT", row, "LEFT", NAME_W + 8 + (j - 1) * (ICON + ICON_GAP), 0)
+    b:SetBackdrop({ bgFile = "Interface\\Buttons\\WHITE8x8", edgeFile = "Interface\\Buttons\\WHITE8x8", edgeSize = 1 })
+    b:SetBackdropColor(0.047, 0.055, 0.075, 0.95)
+    b.icon = b:CreateTexture(nil, "ARTWORK")
+    b.icon:SetPoint("TOPLEFT", 2, -2)
+    b.icon:SetPoint("BOTTOMRIGHT", -2, 2)
+    b.icon:SetTexCoord(0.07, 0.93, 0.07, 0.93)
+    b:SetHighlightTexture("Interface\\Buttons\\ButtonHilight-Square", "ADD")
+    b:SetScript("OnClick", function(self)
+        if not self.on then ns.SetBoss(self.bossID, self.typeID) end
+    end)
+    b:SetScript("OnEnter", IconTip)
+    b:SetScript("OnLeave", HideTip)
+    row.icons[j] = b
+    return b
+end
+
+local function RowTip(self)
+    local e = self.entry
+    if not e then return end
+    Tip(self, e.boss, ("%s\n%s: %s%s"):format(e.zone, e.builtIn and "Built into the addon" or "Remembered",
+        e.tracking, e.room and "\nIts room is known (DungeonNav): it goes on as you come near." or ""))
+end
+
+-- A boss's row: its name, the icons, Forget.
+local function Row(i)
+    if rows[i] then return rows[i] end
+    local r = CreateFrame("Frame", nil, list)
+    r:SetSize(LIST_W, BOSS_ROW)
+    r:EnableMouse(true)
+    r:SetScript("OnEnter", RowTip)
+    r:SetScript("OnLeave", HideTip)
+    r.name = r:CreateFontString(nil, "OVERLAY")
+    r.name:SetFontObject(FONT.Body())
+    r.name:SetPoint("LEFT", 4, 0)
+    r.name:SetWidth(NAME_W)
+    r.name:SetJustifyH("LEFT")
+    r.name:SetWordWrap(false)
+    r.icons = {}
+    r.forget = MakeButton(r, "Forget", 64, function() ns.ForgetBoss(r.entry.id) end)
+    r.forget:SetPoint("RIGHT", r, "RIGHT", -2, 0)
+    r.forget:SetScript("OnEnter", function(self)
+        local e = r.entry
+        Tip(self, "Forget", e.base and ("Forget yours for %s: the built-in %s counts for it again."):format(e.boss,
+            e.base) or ("Forget the tracking of %s. At its next pull the creature tracking on then is "
+            .. "remembered for it."):format(e.boss))
+    end)
+    r.forget:SetScript("OnLeave", HideTip)
+    -- a built-in one has nothing of yours to forget: this instead of Forget
+    r.builtIn = r:CreateFontString(nil, "OVERLAY")
+    r.builtIn:SetFontObject(FONT.Small())
+    r.builtIn:SetPoint("CENTER", r.forget, "CENTER", 0, 0)
+    r.builtIn:SetText(GRAY .. "built in|r")
+    rows[i] = r
+    return r
+end
+
+function UI.RefreshBosses()
+    if not (panel and panel:IsShown()) then return end
+    local entries, kinds = ns.Bosses(), ns.CreatureTrackings()
+    local y, h, n, zone = 0, 0, 0, nil
+    for _, e in ipairs(entries) do
+        if e.zone ~= zone then
+            zone = e.zone
+            if h > 0 then y = y + 8 end
+            h = h + 1
+            local fs = Head(h)
+            fs:ClearAllPoints()
+            fs:SetPoint("TOPLEFT", list, "TOPLEFT", 2, -y)
+            fs:SetText(zone .. (e.here and (GRAY .. "   you are here|r") or ""))
+            fs:Show()
+            y = y + 22
+        end
+        n = n + 1
+        local r = Row(n)
+        r.entry = e
+        r:ClearAllPoints()
+        r:SetPoint("TOPLEFT", list, "TOPLEFT", 0, -y)
+        r.name:SetText(e.boss)
+        for j, k in ipairs(kinds) do
+            local b = Icon(r, j)
+            local on
+            if e.spellID and k.spellID then on = e.spellID == k.spellID else on = e.tracking == k.name end
+            b.bossID, b.typeID, b.bossName, b.trackName, b.on = e.id, k.typeID, e.boss, k.name, on
+            b.icon:SetTexture(k.texture or UNKNOWN_ICON)
+            b.icon:SetDesaturated(not on)
+            b.icon:SetAlpha(on and 1 or 0.45)
+            if on then
+                b:SetBackdropBorderColor(ACCENT[1], ACCENT[2], ACCENT[3], 1)
+            else
+                b:SetBackdropBorderColor(0.3, 0.3, 0.3, 0.8)
+            end
+            b:Show()
+        end
+        for j = #kinds + 1, #r.icons do r.icons[j]:Hide() end
+        if e.builtIn then
+            r.forget:Hide()
+            r.builtIn:Show()
+        else
+            r.forget:Show()
+            r.builtIn:Hide()
+        end
+        r:Show()
+        y = y + BOSS_ROW
+    end
+    for i = h + 1, #heads do heads[i]:Hide() end
+    for i = n + 1, #rows do rows[i]:Hide() end
+    if #entries == 0 then empty:Show() else empty:Hide() end
+    list:SetHeight(math.max(y, 1))
+end
+
+function UI.ToggleBosses()
+    if not frame then return end
+    CreateBosses()
+    if panel:IsShown() then panel:Hide() else panel:Show() end
+end
+
+-- Beside the Bosses button: how many, and how many of the place you are in.
+local function BossCount()
+    local all, here = ns.Bosses(), 0
+    for _, e in ipairs(all) do
+        if e.here then here = here + 1 end
+    end
+    if #all == 0 then return GRAY .. "none remembered yet|r" end
+    return GRAY .. ("%d remembered%s|r"):format(#all, here > 0 and (", %d here"):format(here) or "")
+end
+
 ------------------------------------------------------------------------------------------------ refresh
 function UI.Refresh()
     if not frame or not frame:IsShown() then return end
@@ -354,6 +618,8 @@ function UI.Refresh()
         -- the label is part of the box: a click on the text checks it too
         c.cb:SetHitRectInsets(0, -(math.ceil(c.fs:GetStringWidth() or 0) + 4), 0, 0)
     end
+    bossFS:SetText(BossCount())
+    UI.RefreshBosses()
 end
 
 function UI.Show()
@@ -389,7 +655,12 @@ local WELCOME_PARTS = {
         .. "on by itself.|r\n"
         .. HOT .. "3.|r  When you leave, it goes back to your gathering.\n"
         .. "A dungeon with wings (Dire Maul, Scarlet Monastery): pick once in each wing. Each entrance keeps its "
-        .. "own.", hot = true },
+        .. "own.\n"
+        .. "Some dungeons and bosses come built in, from the author's runs: there it goes on the first time too. "
+        .. "A pick of yours replaces it.\n"
+        .. HOT .. "For it all to work, install the DungeonNav addon|r (Dungeon Maps Navigation). The game doesn't "
+        .. "tell addons where you are inside; DungeonNav does, and with it a boss's tracking goes on as you come "
+        .. "near its room. Without it, you pick a boss's tracking yourself before the pull.", hot = true },
     { "AFTER THE FIGHT", "No living enemy in target and out of combat: back to the gathering that was on before, "
         .. "Find Herbs or Find Minerals. Only a tracking the addon turned on is changed back: one you pick yourself "
         .. "stays." },

@@ -40,8 +40,9 @@ local IMPROVED_TRACKING = 24293
 
 -- The floating button: floatHide hides it; it shows only in dungeons, raids and battlegrounds unless
 -- floatEverywhere. floatPos (no default): where it was dragged to, { point, relativePoint, x, y } on the screen.
+-- navOverlay: coming into a dungeon, DungeonNav's overlay map goes on (navOverlayOurs: the addon turned it on).
 local DEFAULTS = { auto = true, announce = true, after = "before", minimapHide = false, minimapAngle = 230,
-    needTalent = true, perDungeon = true, floatHide = false, floatEverywhere = false }
+    needTalent = true, perDungeon = true, floatHide = false, floatEverywhere = false, navOverlay = true }
 local db = DEFAULTS
 ns.db = db
 local pendingAfterCombat = false
@@ -217,7 +218,19 @@ local function noteChange(text)
     if #changes > MAX_CHANGES then table.remove(changes, 1) end
 end
 
-local expected -- { name, at }: the tracking the addon has just turned on, so its coming on isn't listed twice
+-- { name, at, said }: the tracking the addon has just turned on, so its coming on isn't listed twice. said: the
+-- game's red message right after the call (UI_ERROR_MESSAGE), maybe why nothing came on.
+local expected
+local SAID_WITHIN = 1 -- seconds after the call a message of the game counts as its answer
+
+-- What the game said right after the addon asked it for this tracking, or nil.
+local function gameSaid(name)
+    return expected and expected.name == name and expected.said or nil
+end
+
+-- You picked a tracking (on the floating button, or one came on not by the addon): counted, so a try of the addon
+-- that waits to see if the game switched doesn't try again over your pick.
+local picks = 0
 
 -- why: what made the change, for that list
 local function turnOn(index, why)
@@ -451,14 +464,18 @@ end
 -- are players, and players are humanoids.
 local INSTANCE_TYPES = { party = "dungeon", raid = "dungeon", scenario = "dungeon", pvp = "pvp", arena = "pvp" }
 
--- The dungeon, raid or battleground you are in: { id, name, pvp }, or nil. pvp: a battleground or arena.
+-- The dungeon, raid or battleground you are in: { id, name, pvp, lfg }, or nil. pvp: a battleground or arena. lfg:
+-- the Dungeon Finder's ID for it, in a group it made (its 10th value), else nil. Forever gives a wing its own (Dire
+-- Maul East 33, West 35, North 37; Lower and Upper Blackrock Spire): the wing, when the entrance is unknown (the
+-- Dungeon Finder teleports you in).
 local function currentInstance()
     if type(GetInstanceInfo) ~= "function" then return end
-    local ok, name, kind, _, _, _, _, _, id = pcall(GetInstanceInfo)
+    local ok, name, kind, _, _, _, _, _, id, _, lfg = pcall(GetInstanceInfo)
     if not ok or not (plain(name) and plain(kind) and plain(id)) then return end
     if type(kind) ~= "string" or not INSTANCE_TYPES[kind] or type(id) ~= "number" then return end
-    return { id = id, name = type(name) == "string" and name or ("instance " .. id),
-        pvp = INSTANCE_TYPES[kind] == "pvp" }
+    local pvp = INSTANCE_TYPES[kind] == "pvp"
+    if pvp or not (plain(lfg) and type(lfg) == "number" and lfg > 0) then lfg = nil end
+    return { id = id, name = type(name) == "string" and name or ("instance " .. id), pvp = pvp, lfg = lfg }
 end
 
 local CREATURE_SPELLS = {}
@@ -494,20 +511,24 @@ local function knowsCreatureTracking()
     return false
 end
 
--- The place you are in, once the addon has seen you come in: { id, name, done, paused, door }. done: its tracking is
--- settled (turned on, or nothing to turn on); from then on a creature tracking you turn on there is remembered.
+-- The place you are in, once the addon has seen you come in: { id, name, done, paused, door, lfg }. done: its tracking
+-- is settled (turned on, or nothing to turn on); from then on a creature tracking you turn on there is remembered.
 -- paused: settled only for now, as switching didn't run as you came in (off, or a hunter's spec without Improved
 -- Tracking); it goes on once switching runs, unless you pick a creature tracking first. door: where you stood
--- outside as the loading screen began ({ c, x, y }), or nil.
+-- outside as the loading screen began ({ c, x, y }), or nil. lfg: the Dungeon Finder's ID (currentInstance).
 local inside
 
 -- Wings: a dungeon of several wings (Dire Maul, Scarlet Monastery) is one map ID with a door for each. The game
 -- doesn't say which wing you are in, but where you stood outside when you went in does: each door keeps its own
--- tracking (db.dungeons[id].doors), with no list of dungeons in the addon. Came in otherwise (summoned, or a door
--- with nothing remembered yet): the place's last tracking.
+-- tracking (db.dungeons[id].doors), with no list of dungeons in the addon. In a group of the Dungeon Finder its ID
+-- says the wing too (db.dungeons[id].wings), also when it teleported you in. Came in otherwise (summoned, or a door
+-- with nothing remembered yet, and no Dungeon Finder wing remembered): the place's last tracking.
 local DOOR_YARDS = 60 -- you go in within a few yards of where you did last time; two wings' doors are further apart
 local MAX_DOORS = 8 -- the oldest goes (a summon's spot is a "door" too)
 local RESTORE_DELAY = 2 -- seconds after the loading screen before the place's tracking goes on
+-- The game takes the call and turns nothing on (seen once after dying in a battleground): tries in all, and seconds
+-- between them.
+local TRIES, TRY_AGAIN = 3, 3
 local entrance -- where you stood outside as the last loading screen began; taken by the place you come into
 local entranceNote = "none yet" -- what the last loading screen from outside read, for /autotrack info
 -- The way back of the place you come into: the gathering on outside, or with a fight's creature tracking on, the
@@ -593,13 +614,55 @@ local function doorOf(saved, pos)
     end
 end
 
--- The tracking for the place ({ spellID, name }): its entrance's, else the place's last one. A battleground with
--- nothing picked there: Track Humanoids ({ spellID, name, default = true }), if this character has it.
+-- The remembered wing of a place by its Dungeon Finder ID (db.dungeons[id].wings[lfg]: { spellID, name }), or nil.
+local function wingOf(saved, lfg)
+    if not (saved and lfg and type(saved.wings) == "table") then return end
+    local w = saved.wings[lfg]
+    if type(w) == "table" and w.name then return w end
+end
+
+-- Built in (Data.lua, ns.BUILT_IN): places and bosses from the author's runs, for players who haven't picked there
+-- yet. By map ID and encounter ID, as for every player; by creature type ({ type = type ID }), so each character gets
+-- its own tracking of that type (a druid's Track Humanoids is another spell). A pick of yours counts first and is
+-- saved apart (db): the built-in ones are never changed, and a new version of the addon brings its new ones.
+local NONE = {}
+local function builtIn(kind) -- "dungeons" or "bosses": { [ID] = record }
+    local b = ns.BUILT_IN
+    local t = type(b) == "table" and b[kind]
+    return type(t) == "table" and t or NONE
+end
+
+-- A built-in record as this character's tracking: { spellID, name, builtIn = true }, or nil (none of its type here).
+local function asTracking(r)
+    local t = type(r) == "table" and TYPE_BY_ID[r.type]
+    if not t then return end
+    local _, info = findForType(t.id, t.name)
+    if info then return { spellID = info.spellID, name = info.name, builtIn = true } end
+end
+
+-- The built-in record of the place (map ID), or nil.
+local function builtInPlace(id)
+    local r = builtIn("dungeons")[id]
+    if type(r) == "table" then return r end
+end
+
+-- The tracking for the place ({ spellID, name }): your pick for its entrance, else for its Dungeon Finder wing; the
+-- built-in one for them; your pick for the place; the built-in one for it. A battleground with nothing picked there:
+-- Track Humanoids ({ spellID, name, default = true }), if this character has it.
 local function trackingFor(place)
+    if not place then return end
     local saved = savedFor(place)
     local door = saved and doorOf(saved, place.door)
     if door and door.name then return door end
-    if saved or not (place and place.pvp) then return saved end
+    local wing = saved and wingOf(saved, place.lfg)
+    if wing then return wing end
+    local built = builtInPlace(place.id)
+    local t = built and (asTracking(doorOf(built, place.door))
+        or asTracking(place.lfg and type(built.wings) == "table" and built.wings[place.lfg]))
+    if t then return t end
+    if saved then return saved end
+    t = built and asTracking(built)
+    if t or not place.pvp then return t end
     local humanoid = TYPE_BY_ID[7]
     local _, info = findForType(humanoid.id, humanoid.name)
     if info then return { spellID = info.spellID, name = info.name, default = true } end
@@ -610,15 +673,212 @@ local function isSaved(saved, info)
     return info.name == saved.name
 end
 
+-- Bosses: the game says when a boss fight starts and ends (ENCOUNTER_START, ENCOUNTER_END), with the boss's encounter
+-- ID; its name and type stay hidden from the target. It says so in the fight, where addons can't switch. So the
+-- addon remembers the creature tracking on in a boss's fight (picked before the pull or in it) for that boss
+-- (db.bosses[encounterID]: { spellID, name, boss, place, zone }), not for the place. Once a boss has its own, the
+-- place's on at its pull doesn't replace it. After a kill the place's goes back on; after a wipe the boss's goes on,
+-- for the next pull.
+local fight -- the boss fight on now: { id, name, place }
+local lastBoss -- for /autotrack info: { id, name, place (map ID), how = "fight", "killed" or "wipe" }
+-- After a wipe on a boss whose tracking isn't the place's: { id, name, place (map ID), at }. Its tracking goes on in
+-- that place, also after running back in as a ghost, for a while.
+local nextPull
+local NEXT_PULL_FOR = 15 * 60 -- seconds
+-- The place's record before the creature tracking you picked since the last fight ended: { id, saved }. A boss
+-- pulled next was what you picked it for, so the place gets its record back.
+local undo
+
+local function copy(t)
+    if type(t) ~= "table" then return t end
+    local out = {}
+    for k, v in pairs(t) do out[k] = copy(v) end
+    return out
+end
+
+-- A built-in boss (encounter ID) as this character's: { spellID, name, boss, place, zone, pos, builtIn = true }, or
+-- nil. Its pos is the built-in table: not to be changed.
+local function builtInBoss(id)
+    local r = builtIn("bosses")[id]
+    local t = asTracking(r)
+    if not t then return end
+    t.boss, t.place, t.zone = r.boss, r.place, r.zone
+    if type(r.pos) == "table" then t.pos = r.pos end
+    return t
+end
+
+-- The tracking remembered for a boss (encounter ID): yours, else the built-in one; or nil.
+local function bossSaved(id)
+    local b = db.bosses and db.bosses[id]
+    if type(b) == "table" and b.name then return b end
+    return builtInBoss(id)
+end
+
+-- All the bosses remembered, yours and the built-in ones you haven't replaced: { [encounter ID] = record }.
+local function allBosses()
+    local out = {}
+    for id in pairs(builtIn("bosses")) do out[id] = builtInBoss(id) end
+    for id, b in pairs(db.bosses or {}) do
+        if type(b) == "table" and b.name then out[id] = b end
+    end
+    return out
+end
+
+-- A boss's spot as a table of your own (a built-in one is never changed).
+local function copyPos(p)
+    if type(p) == "table" then return { x = p.x, y = p.y, z = p.z } end
+end
+
+-- Your record for a boss; none when the built-in one says the same (it may get better in a new version), unless
+-- yours knows its room and the built-in one doesn't.
+local function keepBoss(id, rec)
+    local built = builtInBoss(id)
+    if built and isSaved(built, rec) and (built.pos or not rec.pos) then
+        db.bosses[id] = nil
+    else
+        db.bosses[id] = rec
+    end
+end
+
+-- The wipe whose boss's tracking goes on in the place you are in, or nil.
+local function wipedHere()
+    local w = nextPull
+    if not (w and inside and w.place == inside.id) then return end
+    if GetTime and w.at and GetTime() - w.at > NEXT_PULL_FOR then
+        nextPull = nil
+        return
+    end
+    return w
+end
+
+-- The tracking info is one remembered for a boss of the place (map ID).
+local function bossTrackingOf(placeID, info)
+    for _, b in pairs(allBosses()) do
+        if b.place == placeID and isSaved(b, info) then return true end
+    end
+    return false
+end
+
+-- The boss's room: the game gives addons no position in a dungeon, but DungeonNav (another addon, a map of the
+-- dungeons) works one out while its map is open, and lends it (DungeonNavLocator.Get: x, y, z in yards, the
+-- instance's own). Where you stood at a boss's pull is remembered with its tracking (db.bosses[id].pos); the next
+-- time you come near it, out of a fight, the boss's tracking goes on, and further away the place's again. Without
+-- DungeonNav, or with its map closed, none of this happens. Its overlay map (Shift+M in a dungeon, see-through, shown
+-- by itself in each dungeon once turned on) is enough: its locator runs while either shows.
+local NEAR_BOSS = 40 -- yards from the spot of the pull: the boss's tracking goes on
+local AWAY_BOSS = 60 -- yards: further, the place's again (not back and forth at the edge)
+local FLOOR_APART, FLOOR_AWAY = 10, 15 -- yards up or down: another floor
+local NAV_AGE = 5 -- seconds: an older position is no position
+
+-- Your position from DungeonNav ({ x, y, z }), or nil and why not.
+local function navPosition()
+    local L = rawget(_G, "DungeonNavLocator")
+    if type(L) ~= "table" or type(L.Get) ~= "function" then return nil, "DungeonNav isn't loaded" end
+    local ok, x, y, z, _, age = pcall(L.Get)
+    if ok and plain(x) and plain(y) and plain(z) and type(x) == "number" and type(y) == "number"
+        and type(z) == "number" and not (plain(age) and type(age) == "number" and age > NAV_AGE) then
+        return { x = x, y = y, z = z }
+    end
+    local locating = type(L.IsRunning) == "function" and select(2, pcall(L.IsRunning))
+    if locating == false then
+        return nil, "DungeonNav's map isn't open (its window, or its overlay map: Shift+M; it finds you only then)"
+    end
+    return nil, "DungeonNav hasn't found you yet (it may ask you to turn the camera round)"
+end
+
+-- DungeonNav's overlay map, a see-through map over the game: while it shows, DungeonNav's locator runs, so the boss
+-- rooms work without its window. With db.navOverlay, coming into a dungeon or raid DungeonNav has a map of, the
+-- addon turns it on if it is off (DungeonNav_Overlay, its key's toggle). That is DungeonNav's own setting: it then
+-- shows in each dungeon by itself. Hidden there with its key (Shift+M), it stays hidden until the next time in.
+-- Turning navOverlay off turns it off again, if the addon turned it on (db.navOverlayOurs).
+
+-- "on", "off", "missing" (DungeonNav not loaded, or changed) or "noLocate" (its finding you turned off).
+local function navOverlayState()
+    local ndb = rawget(_G, "DungeonNavDB")
+    if type(rawget(_G, "DungeonNav_Overlay")) ~= "function" or type(ndb) ~= "table" then return "missing" end
+    if ndb.locate == false then return "noLocate" end
+    return type(ndb.overlay) == "table" and ndb.overlay.on == true and "on" or "off"
+end
+
+-- DungeonNav has a map of the place: its overlay shows only in such a place.
+local function navMapOf(place)
+    local data = rawget(_G, "DungeonNavData")
+    local plan = place and not place.pvp and type(data) == "table" and data[place.id]
+    return type(plan) == "table" and not plan.stub
+end
+
+local function navOverlayOn()
+    if not (db.navOverlay and db.perDungeon and inside and navMapOf(inside)) then return end
+    if navOverlayState() ~= "off" then return end
+    pcall(rawget(_G, "DungeonNav_Overlay"))
+    if navOverlayState() ~= "on" then return end
+    db.navOverlayOurs = true
+    if db.announce then
+        say("DungeonNav's overlay map on: with it the addon knows where you are, for the bosses' rooms. Its key "
+            .. "(Shift+M) hides it here; a box in the settings window turns this off.")
+    end
+    changed()
+end
+
+local function navOverlayOff()
+    if not db.navOverlayOurs then return end
+    db.navOverlayOurs = nil
+    if navOverlayState() ~= "on" then return end
+    if inside and navMapOf(inside) then
+        pcall(rawget(_G, "DungeonNav_Overlay")) -- shown here: hidden, and its setting off
+    else
+        rawget(_G, "DungeonNavDB").overlay.on = false -- shown nowhere now: its setting off, as its own box does
+    end
+end
+
+-- pos is within yards of the spot (and on its floor).
+local function nearSpot(pos, spot, yards, floor)
+    if type(spot) ~= "table" or type(spot.x) ~= "number" or type(spot.y) ~= "number" then return false end
+    if type(spot.z) == "number" and math.abs(pos.z - spot.z) > floor then return false end
+    return (pos.x - spot.x) ^ 2 + (pos.y - spot.y) ^ 2 <= yards ^ 2
+end
+
+-- Bosses killed in this run of the place you are in (db.dungeonBack.killed, so a /reload keeps it, and running back
+-- in as a ghost): their spots switch nothing.
+local function killedHere(id)
+    local back = db.dungeonBack
+    return inside ~= nil and type(back) == "table" and back.id == inside.id and type(back.killed) == "table"
+        and back.killed[id] == true
+end
+
+local function markKilled(id)
+    local back = db.dungeonBack
+    if not (inside and type(back) == "table" and back.id == inside.id) then return end
+    if type(back.killed) ~= "table" then back.killed = {} end
+    back.killed[id] = true
+end
+
+-- The creature tracking on in the boss fight (info): the one for that boss. Said when it isn't the place's: the
+-- first time, or when the place got its record back (undone).
+local function rememberBoss(info, undone)
+    local f = fight
+    if not (f and db.bosses) then return end
+    local old = bossSaved(f.id)
+    if old and isSaved(old, info) and not undone then return end
+    keepBoss(f.id, { spellID = info.spellID, name = info.name, boss = f.name, place = f.place.id,
+        zone = f.place.name, pos = copyPos(old and old.pos) })
+    local placeT = trackingFor(f.place)
+    if db.announce and not (placeT and isSaved(placeT, info)) then
+        say(("%s: %s remembered for %s%s."):format(f.place.name, info.name, f.name,
+            undone and ", not for the whole place" or ""))
+    end
+    changed()
+end
+
 -- After a switch on coming in or leaving: said once the game has switched, 1.5 seconds later (right after a loading
 -- screen it may take the call and cast nothing). find() gives the tracking's index and info; result(on) is told
--- whether it is on, after the message.
+-- whether it is on, after the message (offText nil: result says what is to be said).
 local function whenSwitched(find, onText, offText, result)
     local function confirm()
         local _, now = find()
         local on = now ~= nil and now.active == true
         if not on then
-            say(offText)
+            if offText then say(offText) end
         elseif db.announce then
             say(onText)
         end
@@ -630,7 +890,10 @@ end
 
 -- Coming in: the tracking remembered for this place goes on (after the fight, if you come in fighting). With
 -- switching not running (off, or a spec without Improved Tracking) it is paused: resumeDungeon (below) turns it on
--- once switching runs.
+-- once switching runs. The game took the call and turned nothing on: tried again a moment later (inside.tries: the
+-- tries so far), TRIES in all, unless you picked a tracking since. The same does it for a boss: killed (inside.after:
+-- its name), the place's again; a wipe (wipedHere), the boss's; near its room (inside.near: { id, name }, with
+-- DungeonNav), the boss's; away from it again (inside.away: its name), the place's.
 local function restoreDungeon()
     if not inside or inside.done then return end
     if not (db.perDungeon and hasTrackingAPI()) then
@@ -643,7 +906,13 @@ local function restoreDungeon()
     end
     -- a battleground's Track Humanoids is found in the menu: MINIMAP_UPDATE_TRACKING tries again once it is there
     if inside.pvp and trackingCount() == 0 then return end
-    local saved = trackingFor(inside)
+    local placeT = trackingFor(inside)
+    local wipe = wipedHere()
+    local near = not wipe and inside.near or nil
+    local bossT = (wipe or near) and bossSaved((wipe or near).id)
+    if bossT and placeT and isSaved(placeT, bossT) then bossT = nil end
+    if not bossT then wipe, near = nil, nil end
+    local saved = bossT or placeT
     if not saved then
         inside.done = true
         return
@@ -657,26 +926,75 @@ local function restoreDungeon()
     if inside.notBefore and GetTime() < inside.notBefore then return end -- the timer of dungeonCheck tries again
     if trackingCount() == 0 then return end -- the menu isn't there yet: MINIMAP_UPDATE_TRACKING tries again
     local again = inside.again -- alive again after dying there (aliveAgain, below), not coming in
-    inside.done, inside.again = true, nil
+    local after = inside.after -- a boss killed there
+    local away = inside.away -- gone away from a boss's room
+    local tries = (inside.tries or 0) + 1
+    inside.done, inside.again, inside.after, inside.away, inside.tries = true, nil, nil, nil, nil
     local function find() return findTracking({ saved.spellID }, function(name) return name == saved.name end) end
     local index, info = find()
     if not (index and info) or info.active then return end
     local place, name = inside, info.name
-    if not turnOn(index, (again and "alive again in " or "came into ") .. place.name) then
+    local why, onText, onResult
+    if wipe then
+        why = "next pull of " .. wipe.name
+        onText = ("%s: %s, for the next pull of %s."):format(place.name, name, wipe.name)
+        onResult = ("%s on, for the next pull of %s"):format(name, wipe.name)
+    elseif near then
+        why = "near " .. near.name
+        onText = ("%s: %s, near %s."):format(place.name, name, near.name)
+        onResult = ("%s on, near %s"):format(name, near.name)
+    elseif away then
+        why = "away from " .. away
+        onText = ("%s: %s again, away from %s."):format(place.name, name, away)
+        onResult = ("%s on again, away from %s"):format(name, away)
+    elseif after then
+        why = "killed " .. after
+        onText = ("%s: %s again, after %s."):format(place.name, name, after)
+        onResult = ("%s on again, after %s"):format(name, after)
+    elseif again then
+        why = "alive again in " .. place.name
+        onText = ("%s: %s again, after dying."):format(place.name, name)
+        onResult = name .. " on again, after dying"
+    else
+        why = "came into " .. place.name
+        onText = (saved.default and "%s: %s, for the players you fight here."
+            or saved.builtIn and "%s: %s, built into the addon for this place (one you pick here replaces it)."
+            or "%s: %s, as last time here."):format(place.name, name)
+        onResult = name .. (saved.builtIn and " on (built in)" or " on")
+    end
+    if not turnOn(index, why .. (tries > 1 and (", try %d"):format(tries) or "")) then
         place.result = "refused"
         return
     end
     held = nil -- no fight's way back: it stays until you leave
-    local onText = again and "%s: %s again, after dying." or saved.default
-        and "%s: %s, for the players you fight here." or "%s: %s, as last time here."
-    whenSwitched(find, onText:format(place.name, name),
-        ("%s: the game didn't turn on %s. Turn it on in the minimap's menu; |cffffffff/autotrack info|r shows what "
-            .. "the addon sees."):format(place.name, name),
-        function(on)
-            place.result = on and ("%s on%s"):format(name, again and " again, after dying" or "")
-                or ("%s not turned on by the game"):format(name)
-            if on then warnForcer() end
-        end)
+    local picksBefore = picks
+    local last = tries >= TRIES or not (C_Timer and C_Timer.After and GetTime)
+    whenSwitched(find, onText, nil, function(on)
+        if on then
+            place.result = onResult .. (tries > 1 and (", at try %d"):format(tries) or "")
+            warnForcer()
+            return
+        end
+        -- left, or died since (alive again, it goes on anew): not this try's to say
+        if place ~= inside or not place.done then return end
+        local said = gameSaid(name)
+        said = said and ("; the game said: %s"):format(said) or ""
+        if picks ~= picksBefore then -- you picked another meanwhile: it stays
+            place.result = ("%s not on: you picked another first%s"):format(name, said)
+            return
+        end
+        if not last then -- a moment later, again
+            place.done, place.again, place.after, place.away, place.tries = false, again, after, away, tries
+            place.notBefore = GetTime() + TRY_AGAIN
+            C_Timer.After(TRY_AGAIN + 0.1, restoreDungeon)
+            place.result = ("%s not on after try %d of %d%s: trying again"):format(name, tries, TRIES, said)
+            return
+        end
+        place.result = ("%s not turned on by the game (%d %s%s)"):format(name, tries, tries == 1 and "try" or "tries",
+            said)
+        say(("%s: the game didn't turn on %s. Turn it on in the minimap's menu; |cffffffff/autotrack info|r shows "
+            .. "what the addon sees."):format(place.name, name))
+    end)
 end
 
 -- Died in the place you are in: the place (no loading screen since: a battleground's graveyard, or resurrected where
@@ -689,8 +1007,10 @@ local function aliveAgain()
     if UnitIsDeadOrGhost("player") then return end -- PLAYER_ALIVE on the release: still a ghost
     local place = diedIn
     diedIn = nil
-    if place ~= inside or not inside.done or inside.paused then return end -- not settled yet: it goes on anyway
-    inside.done, inside.again = false, true
+    if place ~= inside or inside.paused then return end
+    -- settled: the place's goes on again. Not yet (coming in, after a boss): what was to go on goes on, a moment
+    -- later too
+    if inside.done then inside.done, inside.again, inside.tries = false, true, nil end
     if C_Timer and C_Timer.After and GetTime then
         inside.notBefore = GetTime() + RESTORE_DELAY
         C_Timer.After(RESTORE_DELAY + 0.1, restoreDungeon)
@@ -700,13 +1020,20 @@ end
 
 -- A creature tracking turned on in the place: the one for next time, for the place and for the door you came in by.
 -- Said the first time only (for the place, then for a new door): in a mixed dungeon you switch by hand often, and
--- the last one you pick counts.
+-- the last one you pick counts. In a boss fight: the boss's.
 local function rememberDungeon()
     if not (inside and inside.done and db.perDungeon and db.dungeons) then return end
     local _, info = activeCreature()
     if not info then return end
+    if fight and fight.place == inside then return rememberBoss(info) end
     local now = trackingFor(inside)
     if now and isSaved(now, info) then return end
+    -- the addon's own switch to a boss's tracking (after a wipe, near its room): that boss's, not the place's
+    for _, b in pairs({ wipedHere() or false, inside.near or false }) do
+        local t = b and bossSaved(b.id)
+        if t and isSaved(t, info) then return end
+    end
+    if not (undo and undo.id == inside.id) then undo = { id = inside.id, saved = copy(savedFor(inside)) } end
     local saved = savedFor(inside)
     local newPlace = not saved
     saved = saved or {}
@@ -723,6 +1050,10 @@ local function rememberDungeon()
         end
         door.spellID, door.name = info.spellID, info.name
     end
+    if inside.lfg then -- the Dungeon Finder's wing (said nowhere: a dungeon of one wing has an ID too)
+        if type(saved.wings) ~= "table" then saved.wings = {} end
+        saved.wings[inside.lfg] = { spellID = info.spellID, name = info.name }
+    end
     db.dungeons[inside.id] = saved
     if ns.UI and ns.UI.HideDungeonReminder then ns.UI.HideDungeonReminder() end -- done what it asked
     if db.announce and newPlace then
@@ -736,6 +1067,115 @@ local function rememberDungeon()
     changed()
 end
 
+-- ENCOUNTER_START: a boss pulled in the place you are in (not a battleground). The creature tracking on is the boss's;
+-- one you picked since the last fight ended was for it, so the place gets back what it had. A boss with its own
+-- keeps it when the place's is on at the pull: you forgot to switch, it isn't a choice (one picked in the fight is).
+local function bossPulled(id, name)
+    if not (plain(id) and type(id) == "number") then return end
+    if not (inside and not inside.pvp and db.perDungeon and db.bosses) then return end
+    name = plain(name) and type(name) == "string" and name ~= "" and name or ("boss " .. id)
+    fight = { id = id, name = name, place = inside }
+    lastBoss = { id = id, name = name, place = inside.id, how = "fight" }
+    local undone = false
+    if undo and undo.id == inside.id then
+        db.dungeons[inside.id] = undo.saved
+        undone = true
+    end
+    undo = nil
+    if not inside.paused then
+        local _, info = activeCreature()
+        local own, placeT = bossSaved(id), trackingFor(inside)
+        if info and own and placeT and isSaved(placeT, info) and not isSaved(own, info) then
+            if db.announce then
+                say(("%s: %s stays remembered for %s (%s, on now, is the place's)."):format(inside.name, own.name,
+                    name, info.name))
+            end
+        elseif info then
+            rememberBoss(info, undone)
+        end
+    end
+    -- where you stand: the boss's room, for the next time (with DungeonNav). A built-in boss keeps its own; one
+    -- without a room becomes yours, with it.
+    local pos = navPosition()
+    local b = bossSaved(id)
+    if pos and b and not b.builtIn then
+        b.pos = pos
+    elseif pos and b and not b.pos then
+        db.bosses[id] = { spellID = b.spellID, name = b.name, boss = b.boss, place = b.place, zone = b.zone, pos = pos }
+    end
+    changed()
+end
+
+-- ENCOUNTER_END: killed, the place's tracking goes back on, from a creature tracking that isn't it (one you have on
+-- otherwise stays); a wipe, the boss's goes on, if it isn't the place's. Both once the fight is over and you are
+-- alive (restoreDungeon waits).
+local function bossEnded(id, success)
+    if not (plain(id) and type(id) == "number") then return end
+    local f = fight
+    if not (f and f.id == id) then return end
+    fight = nil
+    local killed = plain(success) and (success == 1 or success == true)
+    lastBoss = { id = id, name = f.name, place = f.place.id, how = killed and "killed" or "wipe" }
+    nextPull = nil
+    if f.place ~= inside or inside.paused then return changed() end
+    inside.near = nil
+    if killed then markKilled(id) end -- its room switches nothing more in this run
+    local _, info = activeCreature()
+    local placeT = trackingFor(inside)
+    if killed then
+        if not (placeT and info) or isSaved(placeT, info) then return changed() end
+        inside.done, inside.again, inside.after, inside.tries = false, nil, f.name, nil
+    else
+        local bossT = bossSaved(id)
+        if not bossT or (placeT and isSaved(placeT, bossT)) then return changed() end
+        nextPull = { id = id, name = f.name, place = inside.id, at = GetTime and GetTime() }
+        if info and isSaved(bossT, info) then return changed() end -- still on
+        inside.done, inside.after, inside.tries = false, nil, nil
+    end
+    restoreDungeon()
+    changed()
+end
+
+-- Each second, with DungeonNav's position, out of a fight: near the spot of a boss's pull (one not killed in this run,
+-- whose tracking isn't the place's), the boss's tracking goes on; further away, the place's again, if the boss's is
+-- still on (one you picked meanwhile stays).
+local function bossNearby()
+    if not (inside and not inside.pvp and inside.done and not inside.paused and db.perDungeon and db.bosses) then
+        return
+    end
+    if fight or wipedHere() or not running() then return end
+    if InCombatLockdown() or UnitIsDeadOrGhost("player") or feigning() then return end
+    local pos = navPosition()
+    if not pos then return end
+    local near = inside.near
+    if near then
+        local b = bossSaved(near.id)
+        if b and nearSpot(pos, b.pos, AWAY_BOSS, FLOOR_AWAY) then return end
+        inside.near = nil
+        local _, info = activeCreature()
+        if b and info and isSaved(b, info) then
+            inside.done, inside.away, inside.tries = false, near.name, nil
+            restoreDungeon()
+        end
+        return
+    end
+    local placeT = trackingFor(inside)
+    local best, bestD, b
+    for id, rec in pairs(allBosses()) do
+        if rec.place == inside.id and not killedHere(id) and not (placeT and isSaved(placeT, rec))
+            and nearSpot(pos, rec.pos, NEAR_BOSS, FLOOR_APART) then
+            local d = (pos.x - rec.pos.x) ^ 2 + (pos.y - rec.pos.y) ^ 2
+            if not bestD or d < bestD then best, bestD, b = id, d, rec end
+        end
+    end
+    if not best then return end
+    inside.near = { id = best, name = b.boss or ("boss " .. best) }
+    local _, info = activeCreature()
+    if info and isSaved(b, info) then return end -- already on
+    inside.done, inside.tries = false, nil
+    restoreDungeon()
+end
+
 -- Leaving: from the place's tracking back to gathering, as after a fight. A gathering you picked there stays.
 -- leaveDungeon does it; tryLeave (below) first waits, as coming in does: a moment after the loading screen (right
 -- after it the game may show no tracking on, and cast nothing), and for a fight, Feign Death or being a ghost to end.
@@ -746,9 +1186,10 @@ local function leaveDungeon(old)
     local function note(text) lastLeave = ("left %s: %s"):format(old.name, text) end
     if not old.done then return note("nothing to change back (the addon hadn't switched yet)") end
     local saved = trackingFor(old)
-    if not saved then return note("nothing to change back (nothing remembered there)") end
     local _, info = activeCreature()
-    if not (info and isSaved(saved, info)) then
+    -- the place's tracking, or one of its bosses'
+    if not (info and ((saved and isSaved(saved, info)) or bossTrackingOf(old.id, info))) then
+        if not saved then return note("nothing to change back (nothing remembered there)") end
         return note(("nothing to change back (%s isn't on now)"):format(saved.name or "its tracking"))
     end
     local key ---@type string?
@@ -848,7 +1289,7 @@ local reminded = {} -- [map ID] = true: reminded this session
 
 local function remindDungeon(place, again)
     -- not in a battleground: Track Humanoids goes on there, and no other tracking finds players
-    if inside ~= place or place.pvp or savedFor(place) or reminded[place.id] then return end
+    if inside ~= place or place.pvp or trackingFor(place) or reminded[place.id] then return end
     if not (db.perDungeon and db.announce and running() and hasTrackingAPI()) then return end
     if not (ns.UI and ns.UI.ShowDungeonReminder) then return end
     if trackingCount() == 0 then
@@ -878,6 +1319,7 @@ local function dungeonCheck(reloading)
     if inside and not (here and here.id == inside.id) then
         local old = inside
         inside = nil
+        fight = nil -- its end, if the game says it, is no longer the addon's
         if ns.UI and ns.UI.HideDungeonReminder then ns.UI.HideDungeonReminder() end
         -- the way back: a little later, as coming in
         local now = GetTime and GetTime()
@@ -889,8 +1331,11 @@ local function dungeonCheck(reloading)
         tryLeave()
     end
     if here then leaving = nil end -- back in: no way back for the time you were out
+    -- the Dungeon Finder's ID shown only after the loading screen (on the zone change)
+    if here and inside and here.id == inside.id and here.lfg and not inside.lfg then inside.lfg = here.lfg end
     if here and not inside then
         inside = here
+        if nextPull and nextPull.place ~= here.id then nextPull = nil end -- a wipe counts in its own place only
         -- the gathering on as you came in (for the way back) and the door; a /reload inside keeps the ones from
         -- before it
         local back = db.dungeonBack
@@ -908,7 +1353,10 @@ local function dungeonCheck(reloading)
             end
             -- back in after dying (no gathering on): the way back stays the one from the first time in
             if not key and type(back) == "table" and back.id == here.id then key = back.key end
-            db.dungeonBack = { id = here.id, key = key, door = inside.door }
+            -- the bosses killed in this run: kept when you run back in as a ghost (a new run otherwise)
+            local killed = type(back) == "table" and back.id == here.id and UnitIsDeadOrGhost("player")
+                and type(back.killed) == "table" and back.killed or nil
+            db.dungeonBack = { id = here.id, key = key, door = inside.door, killed = killed }
         end
         entrance = nil -- used: the next place needs its own loading screen
         -- right after a loading screen the game may not cast the tracking yet: a little later
@@ -922,6 +1370,11 @@ local function dungeonCheck(reloading)
         else
             remindDungeon(place)
         end
+        -- DungeonNav's overlay map, a moment later (DungeonNav first knows the place); not after a /reload inside,
+        -- where you may have hidden it
+        if not (reloading and type(back) == "table" and back.id == here.id) then
+            if C_Timer and C_Timer.After then C_Timer.After(RESTORE_DELAY + 0.1, navOverlayOn) else navOverlayOn() end
+        end
     end
     restoreDungeon()
 end
@@ -929,11 +1382,19 @@ end
 -- For /autotrack info: which of the place's remembered entrances you came in by.
 local function doorText(place)
     if place.pvp then return "a battleground" end
-    if not place.door then return "entrance unknown" end
-    local saved = savedFor(place)
-    local _, i = doorOf(saved, place.door)
-    if not i then return "a new entrance" end
-    return ("entrance %d of %d"):format(i, #saved.doors)
+    local saved, built = savedFor(place), builtInPlace(place.id)
+    local text = "entrance unknown"
+    if place.door then
+        local _, i = doorOf(saved, place.door)
+        text = i and ("entrance %d of %d"):format(i, #saved.doors)
+            or doorOf(built, place.door) and "a built-in entrance" or "a new entrance"
+    end
+    if place.lfg then
+        local builtWing = built and type(built.wings) == "table" and built.wings[place.lfg]
+        text = text .. (", Dungeon Finder wing %d%s"):format(place.lfg, wingOf(saved, place.lfg) and ""
+            or builtWing and " (built in)" or " (new)")
+    end
+    return text
 end
 
 -- Automatic: on a new target, and when a fight ends. A living enemy gets its tracking; no target, a friend or a
@@ -968,7 +1429,7 @@ local function autoCheck()
     if kind == "enemy" then
         local why = trackFor("target", false)
         -- once, and not where the place's tracking already took over
-        if why == TYPE_HIDDEN and not typeHinted and db.announce and not savedFor(inside) then
+        if why == TYPE_HIDDEN and not typeHinted and db.announce and not trackingFor(inside) then
             typeHinted = true
             if inside and db.perDungeon then
                 say("No switch: in this place the game hides the target's creature type from addons. Pick "
@@ -1052,8 +1513,8 @@ end
 
 -- A click on a tracking of the button (spellID and name as ns.Trackings gave them). It is your pick, as in the
 -- minimap's menu: it stays after the fight, and in a dungeon or raid it is remembered. Picked in a place whose
--- tracking hasn't gone on yet (the first seconds after the loading screen), your pick wins. (Leaving changes only
--- the place's own tracking back: another one you pick stays.)
+-- tracking hasn't gone on yet (the first seconds after the loading screen, after dying, or before another try), your
+-- pick wins. (Leaving changes only the place's own tracking back: another one you pick stays.)
 function ns.PickTracking(spellID, name)
     local cant = cantSwitch()
     if cant then return say(cant) end
@@ -1061,11 +1522,13 @@ function ns.PickTracking(spellID, name)
     if not (index and info) then return say(("%s isn't in the minimap's tracking menu now."):format(name)) end
     if info.active then return end -- the button shows it on
     if inside and not inside.done then
-        inside.done = true -- the place's own tracking doesn't go on over it
+        -- the place's (or a boss's) tracking doesn't go on over it
+        inside.done, inside.again, inside.after, inside.away, inside.tries = true, nil, nil, nil, nil
         inside.result = ("you picked %s on the floating button"):format(info.name)
     end
     if inside then inside.paused = nil end -- nor once switching runs again
     if not turnOn(index, "floating button") then return end
+    picks = picks + 1
     held = nil -- you chose it: it stays after the fight
     if db.announce then say(info.name .. ".") end
     if not gatherKeyOf(info) then warnForcer() end
@@ -1119,6 +1582,18 @@ function ns.TrackingForType(t)
     return info and info.name
 end
 
+-- The creature trackings this character has, in the window's order: { typeID, name, spellID, texture } each.
+function ns.CreatureTrackings()
+    local out = {}
+    for _, t in ipairs(TYPES) do
+        local _, info = findForType(t.id, t.name)
+        if info then
+            out[#out + 1] = { typeID = t.id, name = info.name, spellID = info.spellID, texture = textureOf(info) }
+        end
+    end
+    return out
+end
+
 -- The name of a gathering tracking this character has ("herbs", "minerals"), or nil.
 function ns.GatherName(key)
     local _, info = findGather(key)
@@ -1132,17 +1607,34 @@ function ns.BackName()
     return ns.GatherName(key) or GATHER[key].name
 end
 
--- The dungeon line: the place you are in (its name) and the tracking remembered for it, and how many are remembered.
+-- The dungeon line: the place you are in (its name), the tracking for it, how many places you picked in, whether
+-- that tracking is built in, and how many places are built in that you haven't picked in.
 function ns.DungeonState()
-    local count = 0
+    local count, built = 0, 0
     for _ in pairs(db.dungeons or {}) do count = count + 1 end
+    for id in pairs(builtIn("dungeons")) do
+        if not savedFor({ id = id }) then built = built + 1 end
+    end
     local saved = inside and trackingFor(inside)
-    return inside and inside.name, saved and saved.name, count
+    return inside and inside.name, saved and saved.name, count, saved and saved.builtIn or false, built
 end
 
 function ns.Set(key, value)
     db[key] = value
     resumeDungeon() -- automatic switching or the talent check, in a dungeon: may run now
+    changed()
+end
+
+-- DungeonNav's overlay map for the window: "on", "off", "missing" or "noLocate".
+function ns.NavOverlay()
+    return navOverlayState()
+end
+
+-- The window's box: DungeonNav's overlay map on coming into a dungeon. Ticked in one, it goes on now; unticked, the
+-- one the addon turned on goes off.
+function ns.SetNavOverlay(on)
+    db.navOverlay = on
+    if on then navOverlayOn() else navOverlayOff() end
     changed()
 end
 
@@ -1164,6 +1656,27 @@ local function shown(v)
     if not plain(v) then return "hidden" end
     if v == "" then return "-" end
     return tostring(v)
+end
+
+-- DungeonNav's overlay map for info: its setting (on shows it in each dungeon it has a map of), who turned it on,
+-- and whether the addon turns it on.
+local function overlayInfo()
+    local state = navOverlayState()
+    if state == "missing" then return "DungeonNav isn't loaded" end
+    if state == "noLocate" then return "left alone: DungeonNav's locating is off (its settings)" end
+    local text = state == "off" and "off"
+        or db.navOverlayOurs and "on (turned on by this addon)" or "on (not by this addon)"
+    if inside and not inside.pvp and not navMapOf(inside) then
+        text = text .. "; DungeonNav has no map of this place"
+    end
+    if not db.navOverlay then
+        text = text .. "; this addon doesn't turn it on (the box in the settings window)"
+    elseif not db.perDungeon then
+        text = text .. "; this addon doesn't turn it on (tracking per dungeon is off)"
+    elseif state == "off" then
+        text = text .. "; this addon turns it on as you next come into a dungeon or raid DungeonNav has a map of"
+    end
+    return text
 end
 
 -- /autotrack info: what the addon reads from the talent tree and the tracking menu, to check it in the game
@@ -1190,14 +1703,15 @@ local function printInfo()
                 shown(info.subType), shown(info.spellID), isSpellTracking(info) and "" or " - not listed"))
         end
     end
-    local where, savedName, count = ns.DungeonState()
+    local where, savedName, count, _, builtCount = ns.DungeonState()
+    local places = ("%d place(s) remembered, %d more built in"):format(count, builtCount)
     if where then
-        local placeTracking = trackingFor(inside)
+        local placeTracking = trackingFor(inside) or NONE
         local which = not savedName and "nothing remembered"
             or (placeTracking.default and (savedName .. ", as in each battleground until you pick another"))
+            or (placeTracking.builtIn and ("built in " .. savedName .. " (until you pick another here)"))
             or ("remembered " .. savedName)
-        say(("dungeon: %s (map %s, %s): %s; %d place(s) remembered"):format(where, shown(inside.id),
-            doorText(inside), which, count))
+        say(("dungeon: %s (map %s, %s): %s; %s"):format(where, shown(inside.id), doorText(inside), which, places))
         -- what happened as you came in
         local came = inside.result
         if not came and inside.paused then
@@ -1209,8 +1723,38 @@ local function printInfo()
         end
         say("dungeon, on coming in: " .. came)
     else
-        say(("dungeon: not in one; %d place(s) remembered"):format(count))
+        say("dungeon: not in one; " .. places)
     end
+    -- the last boss fight the game told of, and the bosses remembered in the place you are in
+    local boss
+    if not lastBoss then
+        boss = "none seen yet (the game tells addons when a boss fight starts and ends)"
+    else
+        local how = lastBoss.how == "fight" and "fight on" or lastBoss.how
+        local w = lastBoss.how == "wipe" and nextPull and nextPull.id == lastBoss.id and bossSaved(nextPull.id)
+        if w then how = ("wipe: %s for the next pull"):format(w.name) end
+        boss = ("last %s (encounter %d): %s"):format(lastBoss.name, lastBoss.id, how)
+    end
+    if inside and not inside.pvp then
+        local here = {}
+        for _, b in pairs(allBosses()) do
+            if b.place == inside.id then
+                here[#here + 1] = ("%s - %s%s%s"):format(tostring(b.boss), b.name,
+                    b.builtIn and " (built in)" or "", type(b.pos) == "table" and " (room known)" or "")
+            end
+        end
+        table.sort(here)
+        boss = boss .. "; remembered here: " .. (#here > 0 and table.concat(here, ", ") or "none")
+    end
+    say("boss: " .. boss)
+    -- the boss's room: DungeonNav's position, and the boss you are near
+    if inside and not inside.pvp then
+        local pos, whyNot = navPosition()
+        local near = inside.near and ("; near " .. inside.near.name) or ""
+        say(pos and ("boss room (needs DungeonNav, its map open): you are at %.0f, %.0f, %.0f%s"):format(pos.x, pos.y,
+            pos.z, near) or ("boss room (needs DungeonNav, its map open): no position - %s"):format(whyNot))
+    end
+    say("DungeonNav overlay map: " .. overlayInfo())
     if leaving then
         say(("dungeon, on leaving: left %s, the way back waits (a fight, a ghost, Feign Death, or the first "
             .. "seconds)"):format(leaving.old.name))
@@ -1272,22 +1816,202 @@ local function help()
     say("/autotrack button - the floating button on or off (in dungeons, raids and battlegrounds; the window can "
         .. "show it everywhere)")
     say("/autotrack talent - hunters: switch only with the Improved Tracking talent, on or off")
-    say("/autotrack forget - in a dungeon, raid or battleground: forget the tracking remembered for it")
+    say("/autotrack forget - in a dungeon, raid or battleground: forget the tracking remembered for it and its "
+        .. "bosses")
+    say("/autotrack boss - the bosses remembered; /autotrack boss <name> <type> (e.g. maleki humanoids) sets one's "
+        .. "tracking, /autotrack boss <name> forget forgets it")
     say("/autotrack info - what the addon reads: the talent and the trackings that are on")
     say("/autotrack welcome - what the addon does and how to use it")
     say("Key binding: Game Menu > Options > Keybindings > AddOns.")
 end
 
 local function forget()
-    if not inside then
-        say("Not in a dungeon, raid or battleground: nothing to forget here.")
-    elseif not savedFor(inside) then
-        say(("Nothing is remembered for %s."):format(inside.name))
-    else
-        db.dungeons[inside.id] = nil
-        say(("%s: forgotten. The next creature tracking you turn on here is remembered."):format(inside.name))
-        changed()
+    if not inside then return say("Not in a dungeon, raid or battleground: nothing to forget here.") end
+    local bosses = 0
+    for id, b in pairs(db.bosses or {}) do
+        if type(b) == "table" and b.place == inside.id then
+            db.bosses[id] = nil
+            bosses = bosses + 1
+        end
     end
+    local had = savedFor(inside) ~= nil
+    db.dungeons[inside.id] = nil
+    -- the built-in ones stay: only what you picked is forgotten
+    local built = trackingFor(inside)
+    built = built and built.builtIn and built.name
+    if not had and bosses == 0 then
+        return say(("Nothing you picked is remembered for %s.%s"):format(inside.name, built
+            and (" Built into the addon here: %s; a creature tracking you turn on here replaces it."):format(built)
+            or ""))
+    end
+    if nextPull and nextPull.place == inside.id then nextPull = nil end
+    undo = nil
+    say(("%s: forgotten%s. The next creature tracking you turn on here is remembered.%s"):format(inside.name,
+        bosses > 0 and (", with %d boss%s"):format(bosses, bosses == 1 and "" or "es") or "",
+        built and (" Till then the built-in %s counts here."):format(built) or ""))
+    changed()
+end
+
+-- /autotrack boss: the bosses remembered (those of the place you are in, else all). With a boss's name and a creature
+-- type ("maleki humanoids"), that type's tracking becomes the boss's, without a fight: for one you forgot to switch
+-- before the pull. With "forget", the boss has none (its next pull remembers it anew).
+local function bossLabel(id, b) return tostring(b.boss or ("boss " .. id)) end
+
+-- The creature type a word names: "humanoid" or "humanoids", "undead", "beasts"...
+local function typeOfWord(word)
+    for _, t in ipairs(TYPES) do
+        local n = strlower(t.name)
+        if word == n or word == n .. "s" then return t end
+    end
+end
+
+-- The remembered bosses whose name has `words` in it: those of the place you are in, if any; one named just that.
+local function findBosses(words)
+    local all, here = {}, {}
+    for id, b in pairs(allBosses()) do
+        local label = strlower(bossLabel(id, b))
+        if label:find(words, 1, true) then
+            if label == words then return { id } end
+            all[#all + 1] = id
+            if inside and b.place == inside.id then here[#here + 1] = id end
+        end
+    end
+    return #here > 0 and here or all
+end
+
+-- A boss's tracking set to the one of a creature type (t: a TYPES entry), or the boss forgotten (t nil): by the
+-- command and the window. In its place, out of its fight, what the addon turned on for it (near its room, for the
+-- next pull after a wipe) follows at once. False when this character has no tracking for t.
+local function changeBoss(id, t)
+    local b = bossSaved(id)
+    if not b then return false end
+    local label, zone = bossLabel(id, b), tostring(b.zone or b.place)
+    local info
+    if t then
+        info = select(2, findForType(t.id, t.name))
+        if not info then
+            say(("%s isn't in the minimap's tracking menu now, so it can't be remembered."):format(t.track))
+            return false
+        end
+    end
+    local here = inside and inside.done and b.place == inside.id and not (fight and fight.id == id)
+    local near = here and inside.near and inside.near.id == id
+    local wipe = here and wipedHere()
+    wipe = wipe and wipe.id == id
+    if info then
+        keepBoss(id, { spellID = info.spellID, name = info.name, boss = b.boss, place = b.place, zone = b.zone,
+            pos = copyPos(b.pos) })
+        say(("%s: %s remembered for %s."):format(zone, info.name, label))
+    elseif b.builtIn then -- nothing of yours to forget
+        say(("%s: %s for %s is built into the addon. It can't be forgotten, only replaced: pick another tracking for "
+            .. "it."):format(zone, b.name, label))
+        return false
+    else
+        db.bosses[id] = nil
+        local built = builtInBoss(id)
+        if built then -- the built-in one again: its tracking, as yours was
+            say(("%s: yours for %s forgotten; the built-in %s counts for it again."):format(zone, label, built.name))
+        else
+            if nextPull and nextPull.id == id then nextPull = nil end
+            if near then inside.near, inside.away = nil, label end -- the place's again, as going away from it
+            say(("%s: %s forgotten. At its next pull the creature tracking on is remembered for it."):format(zone,
+                label))
+        end
+    end
+    if near or wipe then
+        inside.done, inside.tries = false, nil
+        restoreDungeon()
+    end
+    changed()
+    return true
+end
+
+local BOSS_USAGE = "Change one: |cffffffff/autotrack boss <name> <type>|r (e.g. |cffffffff/autotrack boss maleki "
+    .. "humanoids|r); forget one: |cffffffff/autotrack boss <name> forget|r. The settings window has them too "
+    .. "(Bosses)."
+
+local function listBosses()
+    local zones, names = {}, {}
+    for id, b in pairs(allBosses()) do
+        if not (inside and b.place ~= inside.id) then
+            local zone = tostring(b.zone or b.place)
+            if not zones[zone] then
+                zones[zone] = {}
+                names[#names + 1] = zone
+            end
+            table.insert(zones[zone], ("%s - %s%s%s"):format(bossLabel(id, b), b.name,
+                b.builtIn and " (built in)" or "", type(b.pos) == "table" and " (room known)" or ""))
+        end
+    end
+    if #names == 0 then
+        return say(("No boss remembered%s yet: a boss is remembered at its pull, with the creature tracking on in its "
+            .. "fight."):format(inside and (" for " .. inside.name) or ""))
+    end
+    table.sort(names)
+    for _, zone in ipairs(names) do
+        table.sort(zones[zone])
+        say(("%s: %s."):format(zone, table.concat(zones[zone], "; ")))
+    end
+    say(BOSS_USAGE)
+end
+
+local function bossCommand(rest)
+    if rest == "" then return listBosses() end
+    local name, last = rest:match("^(.-)%s+(%S+)$")
+    local t = last and typeOfWord(last)
+    local forgetIt = last == "forget"
+    if not (t or forgetIt) then name = rest end
+    if t then name = name:gsub("%s+track$", "") end -- "maleki track humanoids", as the menu names it
+    local ids, all = findBosses(name), allBosses()
+    if #ids == 0 then
+        return say(("No boss remembered by the name \"%s\". |cffffffff/autotrack boss|r lists them; a boss is "
+            .. "remembered at its pull."):format(name))
+    end
+    if #ids > 1 then
+        local which = {}
+        for _, id in ipairs(ids) do
+            which[#which + 1] = ("%s (%s)"):format(bossLabel(id, all[id]), tostring(all[id].zone))
+        end
+        table.sort(which)
+        return say("Which one? " .. table.concat(which, ", ") .. ".")
+    end
+    local id = ids[1]
+    local b = all[id]
+    if not (t or forgetIt) then
+        say(("%s, %s: %s%s%s."):format(tostring(b.zone or b.place), bossLabel(id, b), b.name,
+            b.builtIn and " (built in)" or "", type(b.pos) == "table" and " (room known)" or ""))
+        return say(BOSS_USAGE)
+    end
+    changeBoss(id, t)
+end
+
+-- For the window's list of bosses: { id, boss, zone, tracking, spellID, room, here, builtIn, base } each (here: of
+-- the place you are in; builtIn: the addon's, not yours; base: the built-in tracking yours replaces, or nil). The
+-- place you are in first, then by place and name.
+function ns.Bosses()
+    local out = {}
+    for id, b in pairs(allBosses()) do
+        local base = not b.builtIn and builtInBoss(id)
+        out[#out + 1] = { id = id, boss = bossLabel(id, b), zone = tostring(b.zone or b.place), tracking = b.name,
+            spellID = b.spellID, room = type(b.pos) == "table", here = inside ~= nil and b.place == inside.id,
+            builtIn = b.builtIn == true, base = base and base.name or nil }
+    end
+    table.sort(out, function(a, c)
+        if a.here ~= c.here then return a.here end
+        if a.zone ~= c.zone then return a.zone < c.zone end
+        return a.boss < c.boss
+    end)
+    return out
+end
+
+-- The window: the tracking of a creature type (its ID) becomes the boss's; or the boss forgotten.
+function ns.SetBoss(id, typeID)
+    local t = TYPE_BY_ID[typeID]
+    if t then return changeBoss(id, t) end
+end
+
+function ns.ForgetBoss(id)
+    return changeBoss(id, nil)
 end
 
 SLASH_TRACKBYTARGET1 = "/autotrack"
@@ -1315,6 +2039,8 @@ SlashCmdList.TRACKBYTARGET = function(msg)
         changed()
     elseif cmd == "forget" then
         forget()
+    elseif cmd == "boss" or cmd:find("^boss%s") then
+        bossCommand(strtrim(cmd:sub(5)))
     elseif cmd == "info" then
         printInfo()
     elseif (cmd == "welcome" or cmd == "intro") and ns.UI then
@@ -1326,7 +2052,8 @@ end
 
 -- The welcome window (UI.lua): what the addon does and how to use it. Once, a moment after the first login with the
 -- addon; a fight first ends. Raise WELCOME when the window says something new: everyone sees it once again.
-local WELCOME = 1
+-- 2: the dungeons' card says that DungeonNav is needed for it all to work.
+local WELCOME = 2
 local WELCOME_DELAY = 3 -- seconds after the login: the loading screen gone, the chat settled
 local welcomeWaits = false
 
@@ -1361,6 +2088,11 @@ pcall(frame.RegisterEvent, frame, "PLAYER_LEAVING_WORLD")
 pcall(frame.RegisterEvent, frame, "PLAYER_DEAD")
 pcall(frame.RegisterEvent, frame, "PLAYER_ALIVE")
 pcall(frame.RegisterEvent, frame, "PLAYER_UNGHOST")
+-- the game's red message: right after the addon asked for a tracking, maybe why nothing came on
+pcall(frame.RegisterEvent, frame, "UI_ERROR_MESSAGE")
+-- a boss fight starts and ends: the boss's tracking
+pcall(frame.RegisterEvent, frame, "ENCOUNTER_START")
+pcall(frame.RegisterEvent, frame, "ENCOUNTER_END")
 -- your auras: Feign Death ends
 if frame.RegisterUnitEvent then
     pcall(frame.RegisterUnitEvent, frame, "UNIT_AURA", "player")
@@ -1374,7 +2106,7 @@ local TALENT_EVENTS = { PLAYER_ENTERING_WORLD = true, TRAIT_CONFIG_LIST_UPDATED 
 for event in pairs(TALENT_EVENTS) do
     pcall(frame.RegisterEvent, frame, event)
 end
-frame:SetScript("OnEvent", function(_, event, arg1, arg2)
+frame:SetScript("OnEvent", function(_, event, arg1, arg2, _, _, arg5)
     if event == "ADDON_LOADED" then
         if arg1 ~= ADDON then return end
         TrackByTargetDB = TrackByTargetDB or {}
@@ -1385,6 +2117,7 @@ frame:SetScript("OnEvent", function(_, event, arg1, arg2)
         if type(TrackByTargetDB.minimapAngle) ~= "number" then TrackByTargetDB.minimapAngle = DEFAULTS.minimapAngle end
         if type(TrackByTargetDB.skip) ~= "table" then TrackByTargetDB.skip = {} end
         if type(TrackByTargetDB.dungeons) ~= "table" then TrackByTargetDB.dungeons = {} end
+        if type(TrackByTargetDB.bosses) ~= "table" then TrackByTargetDB.bosses = {} end
         if type(TrackByTargetDB.dungeonBack) ~= "table" then TrackByTargetDB.dungeonBack = nil end
         if type(TrackByTargetDB.lastGather) ~= "table" then TrackByTargetDB.lastGather = {} end
         for who, key in pairs(TrackByTargetDB.lastGather) do
@@ -1417,6 +2150,7 @@ frame:SetScript("OnEvent", function(_, event, arg1, arg2)
                 noteGather()
                 if not seenOn then noticeChanges() end
                 loginBack()
+                bossNearby() -- with DungeonNav: near a boss's room
             end)
         end
         welcomeOnce()
@@ -1424,6 +2158,7 @@ frame:SetScript("OnEvent", function(_, event, arg1, arg2)
         autoCheck()
         changed()
     elseif event == "PLAYER_REGEN_ENABLED" then
+        undo = nil -- a tracking picked before this fight was for it: it stays the place's
         if pendingAfterCombat or held then autoCheck() end
         restoreDungeon()
         tryLeave()
@@ -1440,6 +2175,16 @@ frame:SetScript("OnEvent", function(_, event, arg1, arg2)
         changed()
     elseif event == "PLAYER_LEAVING_WORLD" then
         atLoadingScreen()
+    elseif event == "UI_ERROR_MESSAGE" then
+        -- the message is the second value (the first is its number); in older clients the first
+        local text = type(arg2) == "string" and arg2 or type(arg1) == "string" and arg1 or nil
+        if text and plain(text) and expected and GetTime and GetTime() - expected.at <= SAID_WITHIN then
+            expected.said = text
+        end
+    elseif event == "ENCOUNTER_START" then
+        bossPulled(arg1, arg2) -- encounter ID, name
+    elseif event == "ENCOUNTER_END" then
+        bossEnded(arg1, arg5) -- encounter ID, success (1: killed)
     elseif event == "UNIT_AURA" then
         -- you stood up from Feign Death: what waited for it, for the target and the place you have now
         if waitFeign and arg1 == "player" and not feigning() then
@@ -1452,10 +2197,17 @@ frame:SetScript("OnEvent", function(_, event, arg1, arg2)
         end
     elseif event == "MINIMAP_UPDATE_TRACKING" then
         local other = noticeChanges()
+        if other then picks = picks + 1 end
         noteGather()
         -- paused (switching didn't run as you came in): only a creature tracking you pick there counts, not the
         -- one still on from outside; and it stays once switching runs again
         if inside and inside.paused and other and activeCreature() then inside.paused = nil end
+        -- one you pick while the place's waits (another try, after dying, after a boss): yours stays
+        if inside and not inside.done and other
+            and (inside.tries or inside.again or inside.after or inside.away or inside.near or wipedHere()) then
+            inside.done, inside.again, inside.after, inside.away, inside.tries = true, nil, nil, nil, nil
+            inside.result = "you picked another tracking before the addon switched"
+        end
         if inside and inside.done and not inside.paused then
             rememberDungeon()
         elseif inside and not inside.done then
