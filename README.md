@@ -52,10 +52,11 @@ Inside, the game hides every target's creature type from addons, so no addon can
 
 **Built in: some places and bosses come with the addon**, from its author's runs, so you needn't pick there. Their tracking goes on the first time too:
 
-- Stratholme, Scholomance and Razorfen Downs: Track Undead.
+- Scholomance and Razorfen Downs: Track Undead.
+- Stratholme: Track Undead, and Track Humanoids by its main gate (the living side).
 - Blackrock Depths, Scarlet Monastery and Gnomeregan: Track Humanoids.
-- Dire Maul: Track Elementals. Its North wing (the ogres) gets Track Humanoids, by its entrance or by the Dungeon Finder.
-- Bosses of another type than their place: Maleki the Pallid (Stratholme), Doctor Theolen Krastinov and Instructor Malicia (Scholomance) get Track Humanoids, and Bloodmage Thalnos (Scarlet Monastery) Track Undead. With DungeonNav (below), the first three switch near their rooms from the first run on.
+- Dire Maul: Track Undead (West). Its East wing gets Track Elementals, and its North wing (the ogres) Track Humanoids, by their entrances or by the Dungeon Finder.
+- 39 bosses of Stratholme, Scholomance, Scarlet Monastery, Dire Maul and Gnomeregan, each with its tracking, and 37 of them with their rooms. With DungeonNav (below), a boss whose tracking isn't the one of the entrance you came in by switches near its room from the first run on: Maleki the Pallid, Doctor Theolen Krastinov and Instructor Malicia get Track Humanoids, the undead bosses behind Stratholme's main gate Track Undead.
 
 A tracking you pick there replaces the built-in one for you, and is saved apart from it. `/autotrack forget` brings the built-in one back. The built-in ones go by creature type, so each class gets its own tracking of that type. The window, **Bosses** and `/autotrack info` mark them *built in*.
 
@@ -153,7 +154,7 @@ GitHub runs them on every push.
 luajit tools/make_builtin.lua "<WoW>/WTF/Account/<ACCOUNT>/SavedVariables/TrackByTarget.lua"
 ```
 
-It keeps each place's tracking, the entrances and Dungeon Finder wings whose tracking isn't the place's, and the bosses whose tracking isn't their place's, with their rooms. Nothing about the characters goes in. The places in its `SKIP` list are left out. The packaged zip leaves `tools` out.
+It keeps each place's tracking, the entrances and Dungeon Finder wings whose tracking isn't the place's, and every boss with its room. That includes the bosses with their place's tracking: a place's entrances can differ (Stratholme's main gate Track Humanoids, its Service Entrance Track Undead), and near a boss's room the addon switches only when the boss's tracking isn't the one of the entrance you came in by. Nothing about the characters goes in. The places in its `SKIP` list are left out. The packaged zip leaves `tools` out.
 
 ## Releases
 

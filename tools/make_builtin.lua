@@ -6,7 +6,9 @@
 -- It keeps what helps a player who hasn't picked anything yet:
 -- - each place's tracking (not the places in SKIP);
 -- - the entrances and Dungeon Finder wings whose tracking isn't the place's;
--- - the bosses whose tracking isn't their place's, with the spot of their pull (DungeonNav's position).
+-- - every boss, with the spot of its pull (DungeonNav's position). Also those with their place's tracking: a place's
+--   entrances may differ (Stratholme's main gate Track Humanoids, its Service Entrance Track Undead), and the addon
+--   switches nothing for a boss whose tracking is the one of the entrance you came in by.
 -- All by creature type, not by spell: each class has its own spell for a type (a druid's Track Humanoids).
 -- Nothing about the characters goes in: no names, no settings.
 
@@ -126,8 +128,6 @@ for id, b in pairs(type(db.bosses) == "table" and db.bosses or {}) do
         notes[#notes + 1] = ("left out: boss %s, not complete"):format(tostring(id))
     elseif SKIP[place] then
         notes[#notes + 1] = ("left out: %s (%s)"):format(b.boss, SKIP[place])
-    elseif places[place] and places[place].type == t then
-        -- the place's own: nothing for the boss to switch
     else
         local pos = type(b.pos) == "table" and type(b.pos.x) == "number" and type(b.pos.y) == "number"
             and type(b.pos.z) == "number" and b.pos or nil
@@ -173,8 +173,7 @@ for _, id in ipairs(sortedKeys(places)) do
     end
 end
 w("    },")
-w("    -- by encounter ID: the bosses whose tracking isn't their place's; pos: where the pull was (DungeonNav's "
-    .. "position)")
+w("    -- by encounter ID: every boss; pos: where the pull was (DungeonNav's position)")
 w("    bosses = {")
 for _, id in ipairs(sortedKeys(bosses)) do
     local b = bosses[id]

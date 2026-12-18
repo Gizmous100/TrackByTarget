@@ -1,5 +1,11 @@
 # Track By Target
 
+## 1.5.1
+
+- **Built-in bosses: every one, with its room.** Before, only the bosses of another type than their place were built in. A place's entrances can differ (Stratholme's main gate Track Humanoids, its Service Entrance Track Undead), so an undead boss behind the main gate now gets Track Undead near its room too, for a player who came in by the gate. Built in now: 39 bosses of Stratholme, Scholomance, Scarlet Monastery, Dire Maul and Gnomeregan, 37 of them with their rooms.
+- **The built-in places, from the author's newer runs.** Stratholme: Track Humanoids by its main gate (the living side), Track Undead otherwise. Dire Maul: Track Undead (West), its East wing Track Elementals, its North wing Track Humanoids, by their entrances or by the Dungeon Finder.
+- **A boss's room right by the entrance.** When the boss's tracking went on before the check of the place's own (a moment after coming in), the addon took it for the game refusing the place's, and tried again. Near the room, the next 3 seconds switched nothing. Now the newer switch counts.
+
 ## 1.5.0
 
 - **Built in: some places and bosses come with the addon,** from its author's runs, so a new player needn't pick there. Their tracking goes on the first time too: Stratholme, Scholomance and Razorfen Downs Track Undead; Blackrock Depths, Scarlet Monastery and Gnomeregan Track Humanoids; Dire Maul Track Elementals, its North wing Track Humanoids (by its entrance or the Dungeon Finder). Bosses of another type than their place: Maleki the Pallid, Doctor Theolen Krastinov and Instructor Malicia Track Humanoids, with their rooms for DungeonNav; Bloodmage Thalnos Track Undead. A tracking you pick there replaces the built-in one for you and is saved apart from it; `/autotrack forget` brings the built-in one back. They go by creature type, so each class gets its own tracking of that type. The window, **Bosses** and `/autotrack info` mark them *built in*. No reminder panel shows in a built-in place.

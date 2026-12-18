@@ -231,6 +231,9 @@ end
 -- You picked a tracking (on the floating button, or one came on not by the addon): counted, so a try of the addon
 -- that waits to see if the game switched doesn't try again over your pick.
 local picks = 0
+-- The addon's own switches, counted: one made since a try (near a boss's room, right after coming in) is what counts
+-- now, so that try's check doesn't try again over it.
+local switches = 0
 
 -- why: what made the change, for that list
 local function turnOn(index, why)
@@ -240,7 +243,10 @@ local function turnOn(index, why)
     expected = { name = name, at = GetTime and GetTime() or 0 }
     local ok = pcall(C_Minimap.SetTracking, index, true)
     noteChange(("%s (%s)%s"):format(name, why or "?", ok and "" or ": refused"))
-    if ok then return true end
+    if ok then
+        switches = switches + 1
+        return true
+    end
     say("The game refused the tracking change.")
 end
 
@@ -967,7 +973,7 @@ local function restoreDungeon()
         return
     end
     held = nil -- no fight's way back: it stays until you leave
-    local picksBefore = picks
+    local picksBefore, switchesAfter = picks, switches
     local last = tries >= TRIES or not (C_Timer and C_Timer.After and GetTime)
     whenSwitched(find, onText, nil, function(on)
         if on then
@@ -983,6 +989,8 @@ local function restoreDungeon()
             place.result = ("%s not on: you picked another first%s"):format(name, said)
             return
         end
+        -- the addon switched again since (near a boss's room): that one counts
+        if switches ~= switchesAfter then return end
         if not last then -- a moment later, again
             place.done, place.again, place.after, place.away, place.tries = false, again, after, away, tries
             place.notBefore = GetTime() + TRY_AGAIN

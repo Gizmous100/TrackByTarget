@@ -1937,6 +1937,31 @@ test("built in: a boss's tracking goes on near its room the first time; kept at 
         assert(spot.x == 100 and spot.y == 200 and spot.z == 10, "the built-in room changed")
     end)
 
+test("built in: a boss of the place's type switches near its room for one who came in by another entrance",
+    function()
+        -- as Stratholme: the place Track Undead, its main gate Track Humanoids; an undead boss behind the gate
+        useTimers()
+        testBuiltIn = {
+            dungeons = {
+                [429] = { zone = "Dire Maul", type = 6, doors = { { c = 1, x = -3520, y = 1100, type = 7 } } },
+            },
+            bosses = { [3005] = { boss = "Timmy", place = 429, zone = "Dire Maul", type = 6, pos = SPOT } },
+        }
+        load(nil)
+        navLoaded()
+        enterBy(DM, NORTH)
+        wait(3.7)
+        assert(active() == "Track Humanoids", active())
+        state.nav = { x = 130, y = 210, z = 11 } -- its room near the entrance: before coming in is checked
+        wait(1)
+        assert(active() == "Track Undead", active())
+        state.nav = { x = 300, y = 200, z = 10 } -- away again: the entrance's
+        wait(1)
+        assert(active() == "Track Humanoids", active())
+        SlashCmdList.TRACKBYTARGET("info")
+        assert(not logHas("trying again"), "coming in tried again over the switch near the room")
+    end)
+
 test("built in: Bosses and /autotrack boss show it; yours replaces it; forgotten, the built-in one again", function()
     useBuiltIn()
     enter(RUINS)
@@ -1995,8 +2020,6 @@ test("Data.lua: each built-in place and boss is whole, by creature type; the lef
     for id, b in pairs(data.bosses) do
         assert(type(id) == "number" and type(b.boss) == "string" and type(b.place) == "number"
             and type(b.zone) == "string" and types[b.type], "boss " .. tostring(id))
-        local p = data.dungeons[b.place]
-        assert(not (p and p.type == b.type), b.boss .. " has its place's tracking")
         if b.pos then
             assert(type(b.pos.x) == "number" and type(b.pos.y) == "number" and type(b.pos.z) == "number", b.boss)
         end
