@@ -53,10 +53,11 @@ Inside, the game hides every target's creature type from addons, so no addon can
 **Built in: some places and bosses come with the addon**, from its author's runs, so you needn't pick there. Their tracking goes on the first time too:
 
 - Scholomance and Razorfen Downs: Track Undead.
-- Stratholme: Track Undead, and Track Humanoids by its main gate (the living side).
+- Stratholme: Track Humanoids, and Track Undead by its Service Entrance (the undead side).
 - Blackrock Depths, Scarlet Monastery and Gnomeregan: Track Humanoids.
 - Dire Maul: Track Undead (West). Its East wing gets Track Elementals, and its North wing (the ogres) Track Humanoids, by their entrances or by the Dungeon Finder.
-- 39 bosses of Stratholme, Scholomance, Scarlet Monastery, Dire Maul and Gnomeregan, each with its tracking, and 37 of them with their rooms. With DungeonNav (below), a boss whose tracking isn't the one of the entrance you came in by switches near its room from the first run on: Maleki the Pallid, Doctor Theolen Krastinov and Instructor Malicia get Track Humanoids, the undead bosses behind Stratholme's main gate Track Undead.
+- Sunken Temple: Track Dragonkin. The Shaper's Terrace: Track Beasts.
+- 58 bosses of Stratholme, Scholomance, Scarlet Monastery, Dire Maul, Gnomeregan, Sunken Temple and The Shaper's Terrace, each with its tracking, and 56 of them with their rooms. With DungeonNav (below), a boss whose tracking isn't the one of the entrance you came in by switches near its room from the first run on. Maleki the Pallid, Doctor Theolen Krastinov and Instructor Malicia get Track Humanoids. In Stratholme the undead bosses get Track Undead for one who came in by the main gate, and the living ones Track Humanoids for one who came in by the Service Entrance. The Avatar of Hakkar gets Track Undead, and Nanaya in The Shaper's Terrace Track Giants.
 
 A tracking you pick there replaces the built-in one for you, and is saved apart from it. `/autotrack forget` brings the built-in one back. The built-in ones go by creature type, so each class gets its own tracking of that type. The window, **Bosses** and `/autotrack info` mark them *built in*.
 

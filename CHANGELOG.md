@@ -1,5 +1,10 @@
 # Track By Target
 
+## 1.5.2
+
+- **The built-in list, from the author's newer runs.** Stratholme is now Track Humanoids, and Track Undead by its Service Entrance (the undead side). Its undead bosses switch to Track Undead near their rooms for a player who came in by the main gate, and its living ones to Track Humanoids for one who came in by the Service Entrance. New: Sunken Temple, Track Dragonkin (the Avatar of Hakkar Track Undead), and The Shaper's Terrace, Track Beasts (Nanaya Track Giants). Built in now: 9 places and 58 bosses, 56 of them with their rooms. The rooms of Stratholme's bosses come from newer pulls.
+- **No back and forth by a boss's room.** In Stratholme, after a fight with fleeing mobs, the tracking flipped every 2 seconds between Malor the Zealous's and the place's. DungeonNav's position jumps while it is unsure where you are. The addon now ignores a position DungeonNav is more than 15 yards unsure of. After a switch near a room or away from it, the switch the other way waits 5 seconds. A boss's room is learned at its pull only from a position DungeonNav is sure of. `/autotrack info` shows in the "boss room" line how many yards the position may be off, and says when that is too unsure to switch by.
+
 ## 1.5.1
 
 - **Built-in bosses: every one, with its room.** Before, only the bosses of another type than their place were built in. A place's entrances can differ (Stratholme's main gate Track Humanoids, its Service Entrance Track Undead), so an undead boss behind the main gate now gets Track Undead near its room too, for a player who came in by the gate. Built in now: 39 bosses of Stratholme, Scholomance, Scarlet Monastery, Dire Maul and Gnomeregan, 37 of them with their rooms.

@@ -775,21 +775,31 @@ local NEAR_BOSS = 40 -- yards from the spot of the pull: the boss's tracking goe
 local AWAY_BOSS = 60 -- yards: further, the place's again (not back and forth at the edge)
 local FLOOR_APART, FLOOR_AWAY = 10, 15 -- yards up or down: another floor
 local NAV_AGE = 5 -- seconds: an older position is no position
+-- DungeonNav lends a position until it is 60 yards unsure of it (its spread, Get's 7th value); in a fight, feared or
+-- running, it jumps by many yards. Less sure than this, no switch near a room or away from it, and no room learned.
+local NAV_UNSURE = 15 -- yards
+local NEAR_HOLD = 5 -- seconds after a switch near a room or away from it before one the other way: not back and forth
 
--- Your position from DungeonNav ({ x, y, z }), or nil and why not.
+-- Your position from DungeonNav ({ x, y, z, u }: u, how many yards it may be off, if DungeonNav says), or nil and why
+-- not.
 local function navPosition()
     local L = rawget(_G, "DungeonNavLocator")
     if type(L) ~= "table" or type(L.Get) ~= "function" then return nil, "DungeonNav isn't loaded" end
-    local ok, x, y, z, _, age = pcall(L.Get)
+    local ok, x, y, z, _, age, _, unsure = pcall(L.Get)
     if ok and plain(x) and plain(y) and plain(z) and type(x) == "number" and type(y) == "number"
         and type(z) == "number" and not (plain(age) and type(age) == "number" and age > NAV_AGE) then
-        return { x = x, y = y, z = z }
+        return { x = x, y = y, z = z, u = plain(unsure) and type(unsure) == "number" and unsure or nil }
     end
     local locating = type(L.IsRunning) == "function" and select(2, pcall(L.IsRunning))
     if locating == false then
         return nil, "DungeonNav's map isn't open (its window, or its overlay map: Shift+M; it finds you only then)"
     end
     return nil, "DungeonNav hasn't found you yet (it may ask you to turn the camera round)"
+end
+
+-- DungeonNav is sure enough of the position to switch by it.
+local function navSure(pos)
+    return not (pos.u and pos.u > NAV_UNSURE)
 end
 
 -- DungeonNav's overlay map, a see-through map over the game: while it shows, DungeonNav's locator runs, so the boss
@@ -1102,9 +1112,10 @@ local function bossPulled(id, name)
             rememberBoss(info, undone)
         end
     end
-    -- where you stand: the boss's room, for the next time (with DungeonNav). A built-in boss keeps its own; one
-    -- without a room becomes yours, with it.
+    -- where you stand: the boss's room, for the next time (with DungeonNav, sure enough of it). A built-in boss keeps
+    -- its own; one without a room becomes yours, with it.
     local pos = navPosition()
+    pos = pos and navSure(pos) and copyPos(pos) or nil
     local b = bossSaved(id)
     if pos and b and not b.builtIn then
         b.pos = pos
@@ -1146,7 +1157,8 @@ end
 
 -- Each second, with DungeonNav's position, out of a fight: near the spot of a boss's pull (one not killed in this run,
 -- whose tracking isn't the place's), the boss's tracking goes on; further away, the place's again, if the boss's is
--- still on (one you picked meanwhile stays).
+-- still on (one you picked meanwhile stays). Not while DungeonNav is unsure of the position, nor the other way within
+-- NEAR_HOLD seconds (inside.nearAt: the time of the last change).
 local function bossNearby()
     if not (inside and not inside.pvp and inside.done and not inside.paused and db.perDungeon and db.bosses) then
         return
@@ -1154,12 +1166,14 @@ local function bossNearby()
     if fight or wipedHere() or not running() then return end
     if InCombatLockdown() or UnitIsDeadOrGhost("player") or feigning() then return end
     local pos = navPosition()
-    if not pos then return end
+    if not (pos and navSure(pos)) then return end
+    local now = GetTime and GetTime()
+    if now and inside.nearAt and now - inside.nearAt < NEAR_HOLD then return end
     local near = inside.near
     if near then
         local b = bossSaved(near.id)
         if b and nearSpot(pos, b.pos, AWAY_BOSS, FLOOR_AWAY) then return end
-        inside.near = nil
+        inside.near, inside.nearAt = nil, now
         local _, info = activeCreature()
         if b and info and isSaved(b, info) then
             inside.done, inside.away, inside.tries = false, near.name, nil
@@ -1177,7 +1191,7 @@ local function bossNearby()
         end
     end
     if not best then return end
-    inside.near = { id = best, name = b.boss or ("boss " .. best) }
+    inside.near, inside.nearAt = { id = best, name = b.boss or ("boss " .. best) }, now
     local _, info = activeCreature()
     if info and isSaved(b, info) then return end -- already on
     inside.done, inside.tries = false, nil
@@ -1759,8 +1773,10 @@ local function printInfo()
     if inside and not inside.pvp then
         local pos, whyNot = navPosition()
         local near = inside.near and ("; near " .. inside.near.name) or ""
-        say(pos and ("boss room (needs DungeonNav, its map open): you are at %.0f, %.0f, %.0f%s"):format(pos.x, pos.y,
-            pos.z, near) or ("boss room (needs DungeonNav, its map open): no position - %s"):format(whyNot))
+        local off = pos and pos.u and (", give or take %.0f yards%s"):format(pos.u, navSure(pos) and ""
+            or (" (too unsure to switch: over %d)"):format(NAV_UNSURE)) or ""
+        say(pos and ("boss room (needs DungeonNav, its map open): you are at %.0f, %.0f, %.0f%s%s"):format(pos.x,
+            pos.y, pos.z, off, near) or ("boss room (needs DungeonNav, its map open): no position - %s"):format(whyNot))
     end
     say("DungeonNav overlay map: " .. overlayInfo())
     if leaving then

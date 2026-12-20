@@ -1474,12 +1474,13 @@ test("boss: /autotrack forget forgets the place's bosses too", function()
 end)
 
 -- DungeonNav (another addon) loaded: while its map is open it finds where you are in a dungeon (state.nav:
--- { x, y, z }, yards; nil: its map closed), and lends it as DungeonNavLocator.Get does.
+-- { x, y, z, u }, yards, u: how unsure it is, 5 if not given; nil: its map closed), and lends it as
+-- DungeonNavLocator.Get does.
 local function navLoaded()
     DungeonNavLocator = {
         Get = function()
             local p = state.nav
-            if p then return p.x, p.y, p.z, 0, 0, 0, 5 end
+            if p then return p.x, p.y, p.z, 0, 0, 0, p.u or 5 end
         end,
         IsRunning = function() return state.nav ~= nil end,
     }
@@ -1522,13 +1523,16 @@ test("boss room (DungeonNav): the spot of the pull is learned; the next run, nea
     assert(logHas("Ruins of Lordaeron: Track Beasts, near Gorefang."), said())
     assert(TrackByTargetDB.dungeons[2999].name == "Track Undead", "the boss's became the place's")
     SlashCmdList.TRACKBYTARGET("info")
-    assert(logHas("boss room (needs DungeonNav, its map open): you are at 130, 210, 11; near Gorefang"), said())
+    assert(logHas("boss room (needs DungeonNav, its map open): you are at 130, 210, 11, give or take 5 yards; near "
+        .. "Gorefang"), said())
     assert(logHas("remembered here: Gorefang - Track Beasts (room known)"), said())
     state.nav = { x = 150, y = 200, z = 10 } -- 50 yards: still near
     wait(1)
     assert(active() == "Track Beasts", active())
     state.nav = { x = 200, y = 200, z = 10 } -- 100 yards: away
     wait(1)
+    assert(active() == "Track Beasts", "switched back within 5 seconds")
+    wait(2)
     assert(active() == "Track Undead", active())
     wait(1.5)
     assert(logHas("Ruins of Lordaeron: Track Undead again, away from Gorefang."), said())
@@ -1570,6 +1574,56 @@ test("boss room (DungeonNav): one you pick near it stays when you go away", func
     state.nav = { x = 300, y = 200, z = 10 }
     wait(1)
     assert(active() == "Track Hidden", active())
+end)
+
+test("boss room (DungeonNav): not by a position it is unsure of, nor back and forth within 5 seconds", function()
+    bossRun()
+    enter(nil)
+    enter(RUINS)
+    wait(3.7)
+    state.nav = SPOT
+    wait(1)
+    assert(active() == "Track Beasts", active())
+    -- after a fight, feared or running: DungeonNav puts you far off, 40 yards unsure of it
+    state.nav = { x = 300, y = 200, z = 10, u = 40 }
+    wait(6)
+    assert(active() == "Track Beasts", "switched by an unsure position")
+    SlashCmdList.TRACKBYTARGET("info")
+    assert(logHas("you are at 300, 200, 10, give or take 40 yards (too unsure to switch: over 15); near Gorefang"),
+        said())
+    state.nav = { x = 300, y = 200, z = 10 }
+    wait(1)
+    assert(active() == "Track Undead", active())
+    -- a jump back into the room and out (Stratholme, at Malor the Zealous: a switch each 2 seconds)
+    state.nav = SPOT
+    wait(2)
+    assert(active() == "Track Undead", "switched back within 5 seconds")
+    state.nav = { x = 300, y = 200, z = 10 }
+    wait(2)
+    state.nav = SPOT
+    wait(2)
+    assert(active() == "Track Beasts", active())
+end)
+
+test("boss room (DungeonNav): no room learned at a pull where it is unsure of the position", function()
+    useTimers()
+    load(nil)
+    navLoaded()
+    TrackByTargetDB.dungeons[2999] = undeadRuins()
+    enter(RUINS)
+    wait(3.7)
+    state.nav = { x = 100, y = 200, z = 10, u = 30 }
+    pickByHand("Track Beasts")
+    pull(GOREFANG)
+    bossEnd(true)
+    fightOver()
+    local b = TrackByTargetDB.bosses[GOREFANG]
+    assert(b and b.name == "Track Beasts" and b.pos == nil, "a room learned by an unsure position")
+    state.nav = { x = 100, y = 200, z = 10 }
+    pull(GOREFANG) -- a later pull, sure of it: the room
+    bossEnd(false)
+    assert(TrackByTargetDB.bosses[GOREFANG].pos, "no room")
+    assert(TrackByTargetDB.bosses[GOREFANG].pos.u == nil, "the unsureness saved")
 end)
 
 test("boss room: without DungeonNav, or with its map closed, info says why there is no position", function()
@@ -1955,8 +2009,8 @@ test("built in: a boss of the place's type switches near its room for one who ca
         state.nav = { x = 130, y = 210, z = 11 } -- its room near the entrance: before coming in is checked
         wait(1)
         assert(active() == "Track Undead", active())
-        state.nav = { x = 300, y = 200, z = 10 } -- away again: the entrance's
-        wait(1)
+        state.nav = { x = 300, y = 200, z = 10 } -- away again (after 5 seconds near): the entrance's
+        wait(5.5)
         assert(active() == "Track Humanoids", active())
         SlashCmdList.TRACKBYTARGET("info")
         assert(not logHas("trying again"), "coming in tried again over the switch near the room")
@@ -2025,10 +2079,10 @@ test("Data.lua: each built-in place and boss is whole, by creature type; the lef
         end
     end
     assert(not data.dungeons[2959] and not data.dungeons[2974], "a left-out place")
-    -- in the game: Stratholme's Track Undead the first time
+    -- in the game: Scholomance's Track Undead the first time
     testBuiltIn = data
     addonNS.BUILT_IN = data
-    enter({ name = "Stratholme", id = 329 })
+    enter({ name = "Scholomance", id = 289 })
     assert(active() == "Track Undead", active())
 end)
 
