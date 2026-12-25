@@ -11,6 +11,9 @@
 --   switches nothing for a boss whose tracking is the one of the entrance you came in by.
 -- All by creature type, not by spell: each class has its own spell for a type (a druid's Track Humanoids).
 -- Nothing about the characters goes in: no names, no settings.
+-- A place or boss of the built-in list so far (Data.lua beside the .toc) that the saved file doesn't hold stays as it
+-- was: the addon keeps no record of yours that says the same as the built-in one (The Ravenian, pulled with Track
+-- Undead, went out of 1.5.2's list that way). To take one out, put its place in SKIP.
 
 -- A script for LuaJIT, not the game: io, os and loadfile are there.
 ---@diagnostic disable: undefined-global, undefined-field
@@ -19,6 +22,11 @@
 local SKIP = {
     [2959] = "City of Dalaran",
     [2974] = "Blackmaw Hold",
+}
+
+-- Bosses whose tracking in the saved file was the wrong one at the pull, by encounter ID: the creature type to use.
+local TYPE_FIX = {
+    [477] = 7, -- Archivist Galford, a living human: 1.5.2 had turned on Balnazzar's Track Undead before his pull
 }
 
 -- The creature tracking spells by type ID, as TrackByTarget.lua's TYPES has them.
@@ -123,6 +131,11 @@ end
 
 for id, b in pairs(type(db.bosses) == "table" and db.bosses or {}) do
     local t = typeOf(b)
+    if TYPE_FIX[id] and t and t ~= TYPE_FIX[id] then
+        notes[#notes + 1] = ("type fixed: %s, %s for %s"):format(tostring(b.boss), TYPE_NAMES[TYPE_FIX[id]],
+            TYPE_NAMES[t])
+    end
+    t = t and TYPE_FIX[id] or t
     local place = type(b) == "table" and b.place
     if type(place) ~= "number" or not t or type(b.boss) ~= "string" then
         notes[#notes + 1] = ("left out: boss %s, not complete"):format(tostring(id))
@@ -133,6 +146,35 @@ for id, b in pairs(type(db.bosses) == "table" and db.bosses or {}) do
             and type(b.pos.z) == "number" and b.pos or nil
         bosses[id] = { boss = b.boss, place = place, zone = b.zone or (places[place] and places[place].zone), type = t,
             pos = pos }
+    end
+end
+
+-- The built-in list so far: what the saved file doesn't hold stays; a boss of yours without a room gets the built-in
+-- one's.
+local baseChunk = loadfile(here .. "/../Data.lua")
+local base = {}
+if baseChunk then
+    local ns = {}
+    setfenv(baseChunk, {})
+    baseChunk("TrackByTarget", ns)
+    base = type(ns.BUILT_IN) == "table" and ns.BUILT_IN or {}
+end
+for id, p in pairs(type(base.dungeons) == "table" and base.dungeons or {}) do
+    if not places[id] and not SKIP[id] then
+        local doors, wings = {}, {}
+        for _, d in ipairs(p.doors or {}) do doors[#doors + 1] = { c = d.c, x = d.x, y = d.y, type = d.type } end
+        for lfg, wing in pairs(p.wings or {}) do wings[lfg] = wing.type end
+        places[id] = { zone = p.zone, type = p.type, doors = doors, wings = wings }
+        notes[#notes + 1] = ("kept from Data.lua: %s (%d)"):format(tostring(p.zone), id)
+    end
+end
+for id, b in pairs(type(base.bosses) == "table" and base.bosses or {}) do
+    local mine = bosses[id]
+    if not mine and not SKIP[b.place] then
+        bosses[id] = { boss = b.boss, place = b.place, zone = b.zone, type = b.type, pos = b.pos }
+        notes[#notes + 1] = ("kept from Data.lua: %s (%s)"):format(tostring(b.boss), tostring(b.zone))
+    elseif mine and not mine.pos and b.pos then
+        mine.pos = b.pos
     end
 end
 

@@ -1576,6 +1576,30 @@ test("boss room (DungeonNav): one you pick near it stays when you go away", func
     assert(active() == "Track Hidden", active())
 end)
 
+test("boss room (DungeonNav): a nearer boss not killed yet, with the place's tracking, holds back one further on",
+    function()
+        bossRun()
+        -- as Archivist Galford's room in Stratholme, right before Balnazzar's: Track Undead (the place's), 14 yards on
+        TrackByTargetDB.bosses[3007] = { spellID = 19884, name = "Track Undead", boss = "Archivist", place = 2999,
+            zone = "Ruins of Lordaeron", pos = { x = 114, y = 200, z = 10 } }
+        enter(nil)
+        enter(RUINS)
+        wait(3.7)
+        state.nav = { x = 135, y = 200, z = 10 } -- 21 yards from his room, 35 from Gorefang's
+        wait(1)
+        assert(active() == "Track Undead", "switched for the boss further on")
+        SlashCmdList.TRACKBYTARGET("info")
+        assert(logHas("nearest boss not killed: Archivist, 21 yards (the place's tracking: it holds back the bosses "
+            .. "further on)"), said())
+        pull(3007, "Archivist")
+        bossEnd(true, 3007)
+        fightOver()
+        wait(1)
+        assert(active() == "Track Beasts", active())
+        SlashCmdList.TRACKBYTARGET("info")
+        assert(logHas("give or take 5 yards; near Gorefang"), said())
+    end)
+
 test("boss room (DungeonNav): not by a position it is unsure of, nor back and forth within 5 seconds", function()
     bossRun()
     enter(nil)

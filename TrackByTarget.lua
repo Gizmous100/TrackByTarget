@@ -1155,10 +1155,24 @@ local function bossEnded(id, success)
     changed()
 end
 
--- Each second, with DungeonNav's position, out of a fight: near the spot of a boss's pull (one not killed in this run,
--- whose tracking isn't the place's), the boss's tracking goes on; further away, the place's again, if the boss's is
--- still on (one you picked meanwhile stays). Not while DungeonNav is unsure of the position, nor the other way within
--- NEAR_HOLD seconds (inside.nearAt: the time of the last change).
+-- The boss you come to: the nearest one of the place you are in, not killed in this run, with its room within NEAR_BOSS
+-- yards on your floor. Its ID, record and distance in yards. One with the place's tracking counts too: till it is
+-- killed it holds back a boss further on (in Stratholme, Archivist Galford's room is right before Balnazzar's).
+local function nearestBoss(pos)
+    local best, bestD, b
+    for id, rec in pairs(allBosses()) do
+        if rec.place == inside.id and not killedHere(id) and nearSpot(pos, rec.pos, NEAR_BOSS, FLOOR_APART) then
+            local d = (pos.x - rec.pos.x) ^ 2 + (pos.y - rec.pos.y) ^ 2
+            if not bestD or d < bestD then best, bestD, b = id, d, rec end
+        end
+    end
+    if best then return best, b, math.sqrt(bestD) end
+end
+
+-- Each second, with DungeonNav's position, out of a fight: near the spot of a boss's pull (the nearest boss not killed
+-- in this run, if its tracking isn't the place's), the boss's tracking goes on; further away, the place's again, if the
+-- boss's is still on (one you picked meanwhile stays). Not while DungeonNav is unsure of the position, nor the other
+-- way within NEAR_HOLD seconds (inside.nearAt: the time of the last change).
 local function bossNearby()
     if not (inside and not inside.pvp and inside.done and not inside.paused and db.perDungeon and db.bosses) then
         return
@@ -1181,16 +1195,10 @@ local function bossNearby()
         end
         return
     end
-    local placeT = trackingFor(inside)
-    local best, bestD, b
-    for id, rec in pairs(allBosses()) do
-        if rec.place == inside.id and not killedHere(id) and not (placeT and isSaved(placeT, rec))
-            and nearSpot(pos, rec.pos, NEAR_BOSS, FLOOR_APART) then
-            local d = (pos.x - rec.pos.x) ^ 2 + (pos.y - rec.pos.y) ^ 2
-            if not bestD or d < bestD then best, bestD, b = id, d, rec end
-        end
-    end
+    local best, b = nearestBoss(pos)
     if not best then return end
+    local placeT = trackingFor(inside)
+    if placeT and isSaved(placeT, b) then return end -- the nearest has the place's tracking: nothing yet
     inside.near, inside.nearAt = { id = best, name = b.boss or ("boss " .. best) }, now
     local _, info = activeCreature()
     if info and isSaved(b, info) then return end -- already on
@@ -1773,6 +1781,13 @@ local function printInfo()
     if inside and not inside.pvp then
         local pos, whyNot = navPosition()
         local near = inside.near and ("; near " .. inside.near.name) or ""
+        local id, b, yards
+        if pos and not inside.near then id, b, yards = nearestBoss(pos) end
+        if id then
+            local placeT = trackingFor(inside)
+            near = ("; nearest boss not killed: %s, %.0f yards%s"):format(b.boss or ("boss " .. id), yards,
+                placeT and isSaved(placeT, b) and " (the place's tracking: it holds back the bosses further on)" or "")
+        end
         local off = pos and pos.u and (", give or take %.0f yards%s"):format(pos.u, navSure(pos) and ""
             or (" (too unsure to switch: over %d)"):format(NAV_UNSURE)) or ""
         say(pos and ("boss room (needs DungeonNav, its map open): you are at %.0f, %.0f, %.0f%s%s"):format(pos.x,

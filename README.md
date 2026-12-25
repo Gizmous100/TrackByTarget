@@ -54,10 +54,10 @@ Inside, the game hides every target's creature type from addons, so no addon can
 
 - Scholomance and Razorfen Downs: Track Undead.
 - Stratholme: Track Humanoids, and Track Undead by its Service Entrance (the undead side).
-- Blackrock Depths, Scarlet Monastery and Gnomeregan: Track Humanoids.
+- Blackrock Depths, Blackrock Spire, Scarlet Monastery and Gnomeregan: Track Humanoids.
 - Dire Maul: Track Undead (West). Its East wing gets Track Elementals, and its North wing (the ogres) Track Humanoids, by their entrances or by the Dungeon Finder.
 - Sunken Temple: Track Dragonkin. The Shaper's Terrace: Track Beasts.
-- 58 bosses of Stratholme, Scholomance, Scarlet Monastery, Dire Maul, Gnomeregan, Sunken Temple and The Shaper's Terrace, each with its tracking, and 56 of them with their rooms. With DungeonNav (below), a boss whose tracking isn't the one of the entrance you came in by switches near its room from the first run on. Maleki the Pallid, Doctor Theolen Krastinov and Instructor Malicia get Track Humanoids. In Stratholme the undead bosses get Track Undead for one who came in by the main gate, and the living ones Track Humanoids for one who came in by the Service Entrance. The Avatar of Hakkar gets Track Undead, and Nanaya in The Shaper's Terrace Track Giants.
+- 66 bosses of Stratholme, Scholomance, Scarlet Monastery, Dire Maul, Gnomeregan, Blackrock Spire, Sunken Temple and The Shaper's Terrace, each with its tracking, and 64 of them with their rooms. With DungeonNav (below), a boss whose tracking isn't the one of the entrance you came in by switches near its room from the first run on. Maleki the Pallid, Doctor Theolen Krastinov, Instructor Malicia and Darkmaster Gandling get Track Humanoids. In Stratholme the undead bosses get Track Undead for one who came in by the main gate, and the living ones Track Humanoids for one who came in by the Service Entrance. In Blackrock Spire, Mother Smolderweb, Gizrul the Slavener and Halycon get Track Beasts, and Overlord Wyrmthalak Track Dragonkin. The Avatar of Hakkar gets Track Undead, and Nanaya in The Shaper's Terrace Track Giants.
 
 A tracking you pick there replaces the built-in one for you, and is saved apart from it. `/autotrack forget` brings the built-in one back. The built-in ones go by creature type, so each class gets its own tracking of that type. The window, **Bosses** and `/autotrack info` mark them *built in*.
 
@@ -82,6 +82,7 @@ With DungeonNav and its map open:
 
 - At each boss's pull, the addon remembers where you stood.
 - The next time you come within about 40 yards of that spot, on the same floor and out of a fight, the boss's tracking goes on by itself.
+- With two bosses' rooms that close, the nearer boss not yet killed counts. If its tracking is the place's, nothing switches until it is killed. In Stratholme, Archivist Galford's room comes right before Balnazzar's.
 - If you go more than 60 yards away without fighting the boss, the place's tracking comes back.
 - A boss killed in this run switches nothing any more. Running back in as a ghost keeps this list.
 - The first fight with each boss only teaches the addon where it is. A built-in boss's room is known already.
@@ -155,7 +156,7 @@ GitHub runs them on every push.
 luajit tools/make_builtin.lua "<WoW>/WTF/Account/<ACCOUNT>/SavedVariables/TrackByTarget.lua"
 ```
 
-It keeps each place's tracking, the entrances and Dungeon Finder wings whose tracking isn't the place's, and every boss with its room. That includes the bosses with their place's tracking: a place's entrances can differ (Stratholme's main gate Track Humanoids, its Service Entrance Track Undead), and near a boss's room the addon switches only when the boss's tracking isn't the one of the entrance you came in by. Nothing about the characters goes in. The places in its `SKIP` list are left out. The packaged zip leaves `tools` out.
+It keeps each place's tracking, the entrances and Dungeon Finder wings whose tracking isn't the place's, and every boss with its room. That includes the bosses with their place's tracking: a place's entrances can differ (Stratholme's main gate Track Humanoids, its Service Entrance Track Undead), and near a boss's room the addon switches only when the boss's tracking isn't the one of the entrance you came in by. Nothing about the characters goes in. The places in its `SKIP` list are left out. A place or boss of the list so far that the saved file doesn't hold stays: the addon keeps no record of yours that says the same as the built-in one. `TYPE_FIX` sets the creature type of a boss whose saved tracking was the wrong one at the pull. The packaged zip leaves `tools` out.
 
 ## Releases
 

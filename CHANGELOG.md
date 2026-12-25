@@ -1,5 +1,10 @@
 # Track By Target
 
+## 1.5.3
+
+- **The nearer boss first.** In Stratholme, Balnazzar's Track Undead went on before Archivist Galford was killed. His room is about 15 yards before Balnazzar's, and both were within 40 yards. A boss with the place's tracking didn't count near its room, so Balnazzar was the only one. Now the nearest boss not yet killed in the run counts. If its tracking is the place's, nothing switches until it is killed, and then the next boss's goes on. `/autotrack info` shows in the "boss room" line the nearest boss not yet killed and how far it is.
+- **The built-in list, from the author's newer runs.** New: Blackrock Spire, Track Humanoids, with 8 bosses: Mother Smolderweb, Gizrul the Slavener and Halycon Track Beasts, Overlord Wyrmthalak Track Dragonkin, the others Track Humanoids. Darkmaster Gandling is now Track Humanoids. Archivist Galford stays Track Humanoids, in his newer room, about 30 yards before Balnazzar's. Before, the two rooms were only 5 yards apart. The Ravenian stays in the list. Built in now: 10 places and 66 bosses, 64 of them with their rooms.
+
 ## 1.5.2
 
 - **The built-in list, from the author's newer runs.** Stratholme is now Track Humanoids, and Track Undead by its Service Entrance (the undead side). Its undead bosses switch to Track Undead near their rooms for a player who came in by the main gate, and its living ones to Track Humanoids for one who came in by the Service Entrance. New: Sunken Temple, Track Dragonkin (the Avatar of Hakkar Track Undead), and The Shaper's Terrace, Track Beasts (Nanaya Track Giants). Built in now: 9 places and 58 bosses, 56 of them with their rooms. The rooms of Stratholme's bosses come from newer pulls.
