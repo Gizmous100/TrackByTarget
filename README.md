@@ -40,7 +40,7 @@ Type `/autotrack` in game, or click the minimap button.
 
   Only a tracking the addon turned on is changed back. One you chose yourself stays.
 - **After logging in** outside a dungeon, raid or battleground, a creature tracking still on from the last session goes back to gathering the same way, a moment after the loading screen. A `/reload` keeps what is on.
-- **Hunters: only with Improved Tracking.** By default a hunter's automatic switching runs only while the Improved Tracking talent (Survival) is taken. Other classes don't have this talent, so for them it changes nothing. If the game doesn't show your talents, the addon switches as without this check.
+- **Hunters: only with Improved Tracking.** By default a hunter's automatic switching runs only while the Improved Tracking talent (Survival) is taken. Other classes don't have this talent, so for them it changes nothing. If the game doesn't show your talents, the addon switches as without this check. Battlegrounds and arenas don't wait for the talent: Track Humanoids goes on there anyway, since it shows the enemy players on the minimap. The window's box **Battlegrounds: Track Humanoids even without it** turns that off.
 
 ## Dungeons and raids: you pick the tracking, once
 
@@ -57,7 +57,8 @@ Inside, the game hides every target's creature type from addons, so no addon can
 - Blackrock Depths, Blackrock Spire, Scarlet Monastery and Gnomeregan: Track Humanoids.
 - Dire Maul: Track Undead (West). Its East wing gets Track Elementals, and its North wing (the ogres) Track Humanoids, by their entrances or by the Dungeon Finder.
 - Sunken Temple: Track Dragonkin. The Shaper's Terrace: Track Beasts.
-- 66 bosses of Stratholme, Scholomance, Scarlet Monastery, Dire Maul, Gnomeregan, Blackrock Spire, Sunken Temple and The Shaper's Terrace, each with its tracking, and 64 of them with their rooms. With DungeonNav (below), a boss whose tracking isn't the one of the entrance you came in by switches near its room from the first run on. Maleki the Pallid, Doctor Theolen Krastinov, Instructor Malicia and Darkmaster Gandling get Track Humanoids. In Stratholme the undead bosses get Track Undead for one who came in by the main gate, and the living ones Track Humanoids for one who came in by the Service Entrance. In Blackrock Spire, Mother Smolderweb, Gizrul the Slavener and Halycon get Track Beasts, and Overlord Wyrmthalak Track Dragonkin. The Avatar of Hakkar gets Track Undead, and Nanaya in The Shaper's Terrace Track Giants.
+- The Barrow Deeps (a raid): Track Humanoids.
+- 83 bosses of Stratholme, Scholomance, Blackrock Depths, Scarlet Monastery, Dire Maul, Gnomeregan, Blackrock Spire, Sunken Temple, The Shaper's Terrace and The Barrow Deeps, each with its tracking, and 81 of them with their rooms. With DungeonNav (below), a boss whose tracking isn't the one of the entrance you came in by switches near its room from the first run on. Maleki the Pallid, Doctor Theolen Krastinov, Instructor Malicia and Darkmaster Gandling get Track Humanoids. In Stratholme the undead bosses get Track Undead for one who came in by the main gate, and the living ones Track Humanoids for one who came in by the Service Entrance. In Blackrock Spire, Mother Smolderweb, Gizrul the Slavener and Halycon get Track Beasts, and Overlord Wyrmthalak Track Dragonkin. In Blackrock Depths, Lord Roccor and Lord Incendius get Track Elementals. The Avatar of Hakkar gets Track Undead, and Nanaya in The Shaper's Terrace Track Giants. In The Barrow Deeps, the Well of Sorrow and Chillhowl get Track Elementals, Amethrax Track Giants, the Torment of the Sayaad Track Demons, and Khalith the Dreadspinner Track Beasts.
 
 A tracking you pick there replaces the built-in one for you, and is saved apart from it. `/autotrack forget` brings the built-in one back. The built-in ones go by creature type, so each class gets its own tracking of that type. The window, **Bosses** and `/autotrack info` mark them *built in*.
 
@@ -103,8 +104,8 @@ Track Humanoids is a hunter's tracking (a druid has it only in Cat Form). Other 
 
 `/autotrack` or a left-click on the minimap button opens it. At the top: automatic switching on or off, the tracking that is on, your target, and where the addon goes back after this fight.
 
-- **Switching:** automatic switching, the Improved Tracking check, the dungeons' own tracking (it shows the one remembered for the place you are in), chat messages, the minimap button, the floating button.
-- **Bosses:** a panel beside the window with the bosses remembered, by place, the one you are in first. Click an icon to change a boss's tracking, or **Forget** to forget the boss. A built-in boss says *built in* there instead: click another icon to replace it with yours.
+- **Switching:** automatic switching, the Improved Tracking check (and under it, battlegrounds without the talent), the dungeons' own tracking (it shows the one remembered for the place you are in), chat messages, the minimap button, the floating button.
+- **Bosses:** a panel beside the window with the bosses remembered, by place, the one you are in first. Dungeons and raids each have a tab, with how many bosses are in it. It opens on the tab of the place you are in. Click an icon to change a boss's tracking, or **Forget** to forget the boss. A built-in boss says *built in* there instead: click another icon to replace it with yours.
 - **Turn on DungeonNav's overlay map in dungeons:** for the bosses' rooms (see above). It shows whether the overlay map is on, or that DungeonNav isn't loaded.
 - **Creature types:** which tracking the addon may turn on by itself. A green name: this character knows that tracking. A gray one: it doesn't.
 - **After the fight:** stay, back to the gathering from before, Find Herbs, or Find Minerals.

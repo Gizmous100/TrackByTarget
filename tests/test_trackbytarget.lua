@@ -1139,6 +1139,46 @@ test("arena: Track Humanoids too", function()
     assert(active() == "Track Humanoids", active())
 end)
 
+test("battleground without Improved Tracking: Track Humanoids too, back to gathering as you leave; no talent message",
+    function()
+        state.talentRank = 0
+        talentsChanged()
+        enter(GULCH)
+        assert(active() == "Track Humanoids", active())
+        target({ type = "Beast", hostile = true })
+        assert(active() == "Track Humanoids", active())
+        assert(not logHas("No switch: Improved Tracking isn't taken"), said())
+        target(nil)
+        enter(nil)
+        assert(active() == "Find Herbs", active())
+        -- a dungeon still waits for the talent
+        TrackByTargetDB.dungeons[2999] = undeadSaved()
+        enter(RUINS)
+        assert(active() == "Find Herbs", active())
+    end)
+
+test("battleground without Improved Tracking, the window's box unticked: nothing; ticked there, it goes on", function()
+    state.talentRank = 0
+    talentsChanged()
+    SlashCmdList.TRACKBYTARGET("")
+    local box = check("Battlegrounds: Track Humanoids even without it")
+    assert(box.checked, "not on by default")
+    click(box)
+    assert(TrackByTargetDB.bgNoTalent == false, "not saved")
+    enter(GULCH)
+    assert(active() == "Find Herbs", active())
+    SlashCmdList.TRACKBYTARGET("info")
+    assert(logHas("nothing yet: Improved Tracking not taken (a spec with it, or the window's box for battlegrounds"),
+        said())
+    click(box)
+    assert(active() == "Track Humanoids", active())
+    -- automatic off: nothing there either
+    enter(nil)
+    TrackByTargetDB.auto = false
+    enter(GULCH)
+    assert(active() == "Find Herbs", active())
+end)
+
 test("battleground: no switch by target there, and the tracking stays after the fight", function()
     enter(GULCH)
     target({ type = "Beast", hostile = true })
@@ -1850,6 +1890,14 @@ local function bossRows()
     return out
 end
 
+-- The bosses panel's tab: "dungeon" or "raid".
+local function tab(key)
+    for _, f in ipairs(frames) do
+        if f.kind == "Button" and rawget(f, "tab") == key then return f end
+    end
+    error("no tab: " .. key)
+end
+
 test("window: Bosses lists them by place, yours first; an icon sets a boss's tracking; Forget forgets it", function()
     TrackByTargetDB.dungeons[2999] = undeadRuins()
     TrackByTargetDB.bosses[9999] = { spellID = 19883, name = "Track Humanoids", boss = "Elsewhere", place = 2998,
@@ -1886,12 +1934,17 @@ test("window: Bosses with none remembered says how one is; its button closes it 
     SlashCmdList.TRACKBYTARGET("")
     assert(shownText("none remembered yet"), "no count")
     click(button("Bosses"))
-    local none
-    for _, o in ipairs(objects) do
-        if type(o.text) == "string" and o.text:find("No boss remembered yet.", 1, true) then none = o end
+    -- the list's text, in the tab shown
+    local function none(text)
+        for _, o in ipairs(objects) do
+            if type(o.text) == "string" and o.text:find(text, 1, true) then return o.shown end
+        end
     end
-    assert(none and none.shown, "nothing says there is none")
+    assert(none("No dungeon boss remembered yet."), "nothing says there is none")
     assert(next(bossRows()) == nil, "a row")
+    click(tab("raid"))
+    assert(none("No raid boss remembered yet."), "nothing says there is no raid boss")
+    click(tab("dungeon"))
     local panel = rawget(_G, "TrackByTargetBosses")
     assert(panel.point[1] == "BOTTOMLEFT" and panel.point[3] == "BOTTOMRIGHT", "not on the window's right")
     click(button("Bosses"))
@@ -1902,6 +1955,54 @@ test("window: Bosses with none remembered says how one is; its button closes it 
     click(button("Bosses"))
     assert(panel.point[1] == "BOTTOMRIGHT" and panel.point[3] == "BOTTOMLEFT", "off the screen")
 end)
+
+test("window: Bosses has a tab for raids: as the game says, or a raid known; it opens on the place you are in",
+    function()
+        TrackByTargetDB.bosses[9999] = { spellID = 19883, name = "Track Humanoids", boss = "Elsewhere", place = 2998,
+            zone = "Another Place" }
+        -- The Barrow Deeps, one of Forever's raids: known before you have been in it
+        TrackByTargetDB.bosses[3484] = { spellID = 19883, name = "Track Humanoids", boss = "Amethrax", place = 3052,
+            zone = "The Barrow Deeps" }
+        -- a raid the game says is one as you come in
+        enter({ name = "Molten Deep", id = 2997, type = "raid" })
+        assert(TrackByTargetDB.raids[2997] == true, "not remembered as a raid")
+        pickByHand("Track Beasts")
+        pull(3010, "Firelord")
+        bossEnd(true, 3010)
+        fightOver()
+        SlashCmdList.TRACKBYTARGET("")
+        click(button("Bosses"))
+        local rows = bossRows()
+        assert(rows["Firelord"] and rows["Amethrax"] and not rows["Elsewhere"], "not the raids' tab")
+        assert(tab("raid").label.text == "Raids   |cff8c8c8c2|r", tab("raid").label.text)
+        assert(tab("dungeon").label.text == "Dungeons   |cff8c8c8c1|r", tab("dungeon").label.text)
+        click(tab("dungeon"))
+        rows = bossRows()
+        assert(rows["Elsewhere"] and not rows["Firelord"] and not rows["Amethrax"], "not the dungeons' tab")
+        -- an icon there changes the boss shown, and the tab stays
+        click(rows["Elsewhere"].icons["Track Beasts"])
+        assert(TrackByTargetDB.bosses[9999].name == "Track Beasts", TrackByTargetDB.bosses[9999].name)
+        assert(bossRows()["Elsewhere"] and not bossRows()["Firelord"], "another tab after the change")
+        -- in a dungeon, its tab: opened with the raids' one picked last
+        click(tab("raid"))
+        click(button("Bosses")) -- closed
+        enter(RUINS)
+        assert(TrackByTargetDB.raids[2999] == false, "not remembered as no raid")
+        click(button("Bosses"))
+        assert(bossRows()["Elsewhere"] and not bossRows()["Amethrax"], "not the tab of the place you are in")
+        -- outside, the one picked last
+        click(tab("raid"))
+        click(button("Bosses")) -- closed
+        enter(nil)
+        click(button("Bosses"))
+        assert(bossRows()["Amethrax"] and not bossRows()["Elsewhere"], "not the tab picked last")
+        -- what the game says counts first: here The Barrow Deeps were no raid
+        click(button("Bosses")) -- closed
+        enter({ name = "The Barrow Deeps", id = 3052, type = "party" })
+        click(button("Bosses"))
+        rows = bossRows()
+        assert(rows["Amethrax"] and rows["Elsewhere"] and not rows["Firelord"], "a raid by the list, not the game")
+    end)
 
 ------------------------------------------------------------------------------------------------ built in
 -- Built in, as Data.lua has them: the Ruins with Track Undead; Dire Maul with Track Beasts, its North entrance and
@@ -3171,6 +3272,7 @@ test("welcome: says what stops the addon for this character (automatic off, the 
     rawset(_G, "TheSentencedDB", {})
     SlashCmdList.TRACKBYTARGET("welcome")
     assert(shownText("Improved Tracking isn't taken: automatic switching waits for it."), "no talent note")
+    assert(shownText("In battlegrounds Track Humanoids goes on without it."), "no battlegrounds' note")
     assert(shownText("TheSentenced's |cffffffffAutomatyczne tropienie|r is on"), "no TheSentenced note")
     TrackByTargetDB.auto = false
     SlashCmdList.TRACKBYTARGET("welcome")
@@ -3274,7 +3376,7 @@ end)
 
 test("window: the Humanoid check box turns automatic Track Humanoids off", function()
     SlashCmdList.TRACKBYTARGET("")
-    local cb = check("Humanoid")
+    local cb = check("|cffffffffHumanoid|r") -- the creature type's box, not the battlegrounds' one
     assert(cb.checked, "a type starts on")
     click(cb)
     assert(TrackByTargetDB.skip[7] == true)

@@ -1,5 +1,11 @@
 # Track By Target
 
+## 1.6.0
+
+- **Raids in a tab of their own.** The window's Bosses panel has two tabs, Dungeons and Raids, each with how many bosses are in it. It opens on the tab of the place you are in, and outside on the one picked last. The game says which places are raids as you come in, and the addon remembers it. Forever's raids are known before that: Molten Core, Onyxia's Lair, Blackwing Lair, Zul'Gurub, the two of Ahn'Qiraj, Naxxramas, Hyjal Summit and The Barrow Deeps.
+- **Battlegrounds without Improved Tracking.** A hunter without the talent, with the talent check on, got nothing in battlegrounds and arenas. Now Track Humanoids goes on there anyway (or the tracking picked for that battleground), since it shows the enemy players on the minimap. On leaving, the tracking goes back as after a fight. Dungeons and raids still wait for the talent. A new box under the talent check, **Battlegrounds: Track Humanoids even without it**, is on by default and turns this off.
+- **The built-in list, from the author's newer runs.** New: The Barrow Deeps, a raid, Track Humanoids, with 7 bosses: the Well of Sorrow and Chillhowl Track Elementals, Amethrax Track Giants, the Torment of the Sayaad Track Demons, Khalith the Dreadspinner Track Beasts, the others Track Humanoids. Blackrock Depths now has 10 bosses: Lord Roccor and Lord Incendius Track Elementals, the others Track Humanoids. 5 of Blackrock Spire's bosses have their rooms from newer pulls. Built in now: 11 places and 83 bosses, 81 of them with their rooms.
+
 ## 1.5.3
 
 - **The nearer boss first.** In Stratholme, Balnazzar's Track Undead went on before Archivist Galford was killed. His room is about 15 yards before Balnazzar's, and both were within 40 yards. A boss with the place's tracking didn't count near its room, so Balnazzar was the only one. Now the nearest boss not yet killed in the run counts. If its tracking is the place's, nothing switches until it is killed, and then the next boss's goes on. `/autotrack info` shows in the "boss room" line the nearest boss not yet killed and how far it is.

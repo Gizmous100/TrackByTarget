@@ -36,13 +36,15 @@ ns.AFTER = AFTER
 
 -- Improved Tracking (hunter, Survival, 5 ranks): the spell of its talent node. With needTalent a hunter's automatic
 -- switching runs only while it is taken. Other classes don't have it: for them needTalent changes nothing.
+-- bgNoTalent: in battlegrounds and arenas the place's tracking (Track Humanoids) goes on without it too.
 local IMPROVED_TRACKING = 24293
 
 -- The floating button: floatHide hides it; it shows only in dungeons, raids and battlegrounds unless
 -- floatEverywhere. floatPos (no default): where it was dragged to, { point, relativePoint, x, y } on the screen.
 -- navOverlay: coming into a dungeon, DungeonNav's overlay map goes on (navOverlayOurs: the addon turned it on).
 local DEFAULTS = { auto = true, announce = true, after = "before", minimapHide = false, minimapAngle = 230,
-    needTalent = true, perDungeon = true, floatHide = false, floatEverywhere = false, navOverlay = true }
+    needTalent = true, bgNoTalent = true, perDungeon = true, floatHide = false, floatEverywhere = false,
+    navOverlay = true }
 local db = DEFAULTS
 ns.db = db
 local pendingAfterCombat = false
@@ -390,6 +392,13 @@ local function running()
 end
 ns.Running = running
 
+-- Switching may run for the place (currentInstance's): as running(), and in a battleground or arena with bgNoTalent
+-- also without Improved Tracking. There Track Humanoids shows the enemy players on the minimap, talent or not.
+local function runsIn(place)
+    if running() then return true end
+    return db.auto and db.bgNoTalent and place ~= nil and place.pvp == true or false
+end
+
 -- In dungeons the game hides the creature type from addons (a secret value): no addon can switch by type there.
 local TYPE_HIDDEN = "The game hides the target's creature type here."
 
@@ -469,11 +478,16 @@ end
 -- Battlegrounds and arenas are such places too, with Track Humanoids until you pick another one there: the enemies
 -- are players, and players are humanoids.
 local INSTANCE_TYPES = { party = "dungeon", raid = "dungeon", scenario = "dungeon", pvp = "pvp", arena = "pvp" }
+-- Raids, by map ID, for the window's Bosses (a tab of their own): Forever's classic ones and its own (Hyjal Summit
+-- 2981, The Barrow Deeps 3052), as DBM has them. The game says it too as you come in: what it says is remembered
+-- (db.raids[id]: true, or false for another place) and counts first.
+local KNOWN_RAIDS = { [249] = true, [309] = true, [409] = true, [469] = true, [509] = true, [531] = true,
+    [533] = true, [2981] = true, [3052] = true }
 
--- The dungeon, raid or battleground you are in: { id, name, pvp, lfg }, or nil. pvp: a battleground or arena. lfg:
--- the Dungeon Finder's ID for it, in a group it made (its 10th value), else nil. Forever gives a wing its own (Dire
--- Maul East 33, West 35, North 37; Lower and Upper Blackrock Spire): the wing, when the entrance is unknown (the
--- Dungeon Finder teleports you in).
+-- The dungeon, raid or battleground you are in: { id, name, pvp, raid, lfg }, or nil. pvp: a battleground or arena.
+-- raid: the game says it is a raid. lfg: the Dungeon Finder's ID for it, in a group it made (its 10th value), else
+-- nil. Forever gives a wing its own (Dire Maul East 33, West 35, North 37; Lower and Upper Blackrock Spire): the
+-- wing, when the entrance is unknown (the Dungeon Finder teleports you in).
 local function currentInstance()
     if type(GetInstanceInfo) ~= "function" then return end
     local ok, name, kind, _, _, _, _, _, id, _, lfg = pcall(GetInstanceInfo)
@@ -481,7 +495,15 @@ local function currentInstance()
     if type(kind) ~= "string" or not INSTANCE_TYPES[kind] or type(id) ~= "number" then return end
     local pvp = INSTANCE_TYPES[kind] == "pvp"
     if pvp or not (plain(lfg) and type(lfg) == "number" and lfg > 0) then lfg = nil end
-    return { id = id, name = type(name) == "string" and name or ("instance " .. id), pvp = pvp, lfg = lfg }
+    return { id = id, name = type(name) == "string" and name or ("instance " .. id), pvp = pvp, raid = kind == "raid",
+        lfg = lfg }
+end
+
+-- The place (map ID) is a raid: as the game said when you were last in it, else by the known ones.
+local function isRaid(id)
+    local r = db.raids and db.raids[id]
+    if r ~= nil then return r == true end
+    return KNOWN_RAIDS[id] == true
 end
 
 local CREATURE_SPELLS = {}
@@ -905,18 +927,19 @@ local function whenSwitched(find, onText, offText, result)
 end
 
 -- Coming in: the tracking remembered for this place goes on (after the fight, if you come in fighting). With
--- switching not running (off, or a spec without Improved Tracking) it is paused: resumeDungeon (below) turns it on
--- once switching runs. The game took the call and turned nothing on: tried again a moment later (inside.tries: the
--- tries so far), TRIES in all, unless you picked a tracking since. The same does it for a boss: killed (inside.after:
--- its name), the place's again; a wipe (wipedHere), the boss's; near its room (inside.near: { id, name }, with
--- DungeonNav), the boss's; away from it again (inside.away: its name), the place's.
+-- switching not running (off, or a spec without Improved Tracking, unless bgNoTalent in a battleground) it is
+-- paused: resumeDungeon (below) turns it on once switching runs. The game took the call and turned nothing on: tried
+-- again a moment later (inside.tries: the tries so far), TRIES in all, unless you picked a tracking since. The same
+-- does it for a boss: killed (inside.after: its name), the place's again; a wipe (wipedHere), the boss's; near its
+-- room (inside.near: { id, name }, with DungeonNav), the boss's; away from it again (inside.away: its name), the
+-- place's.
 local function restoreDungeon()
     if not inside or inside.done then return end
     if not (db.perDungeon and hasTrackingAPI()) then
         inside.done = true
         return
     end
-    if not running() then
+    if not runsIn(inside) then
         inside.done, inside.paused = true, true
         return
     end
@@ -1260,7 +1283,8 @@ local function tryLeave()
         leaving = nil
         return
     end
-    if not (db.perDungeon and running() and hasTrackingAPI()) then
+    -- a battleground's Track Humanoids, on without Improved Tracking (bgNoTalent): back from it too
+    if not (db.perDungeon and runsIn(p.old) and hasTrackingAPI()) then
         leaving = nil
         lastLeave = ("left %s: nothing (dungeon tracking or automatic switching off)"):format(p.old.name)
         return
@@ -1334,10 +1358,11 @@ local function remindDungeon(place, again)
     ns.UI.ShowDungeonReminder(place.name)
 end
 
--- Switching runs again in a place where it didn't as you came in (a spec with Improved Tracking, or switching turned
--- on): what coming in does, now. The place's tracking goes on, or the reminder shows.
+-- Switching runs again in a place where it didn't as you came in (a spec with Improved Tracking, switching turned
+-- on, or bgNoTalent ticked in a battleground): what coming in does, now. The place's tracking goes on, or the
+-- reminder shows.
 local function resumeDungeon()
-    if not (inside and inside.paused and running()) then return end
+    if not (inside and inside.paused and runsIn(inside)) then return end
     inside.paused, inside.done = nil, false
     restoreDungeon()
     remindDungeon(inside, true)
@@ -1365,6 +1390,8 @@ local function dungeonCheck(reloading)
     if here and inside and here.id == inside.id and here.lfg and not inside.lfg then inside.lfg = here.lfg end
     if here and not inside then
         inside = here
+        -- a raid or not, as the game says: for the window's Bosses
+        if not here.pvp and type(db.raids) == "table" then db.raids[here.id] = here.raid end
         if nextPull and nextPull.place ~= here.id then nextPull = nil end -- a wipe counts in its own place only
         -- the gathering on as you came in (for the way back) and the door; a /reload inside keeps the ones from
         -- before it
@@ -1434,6 +1461,9 @@ local talentHinted, typeHinted
 
 local function autoCheck()
     if not db.auto then return end
+    -- in a battleground its tracking (Track Humanoids) stays: no switch for a target, nor back to gathering after
+    -- (nor the talent's message: the target's tracking isn't what is missing there)
+    if inside and inside.pvp and db.perDungeon and trackingFor(inside) then return end
     if not running() then
         if not talentHinted and db.announce and targetKind("target") == "enemy" then
             talentHinted = true
@@ -1443,8 +1473,6 @@ local function autoCheck()
         end
         return
     end
-    -- in a battleground its tracking (Track Humanoids) stays: no switch for a target, nor back to gathering after
-    if inside and inside.pvp and db.perDungeon and trackingFor(inside) then return end
     if InCombatLockdown() then
         pendingAfterCombat = true
         return
@@ -1746,6 +1774,8 @@ local function printInfo()
         local came = inside.result
         if not came and inside.paused then
             came = not db.auto and "nothing yet: automatic switching is off (turned on, the place's tracking goes on)"
+                or inside.pvp and ("nothing yet: Improved Tracking not taken (a spec with it, or the window's box "
+                    .. "for battlegrounds, turns the place's tracking on)")
                 or "nothing yet: Improved Tracking not taken (a spec with it turns the place's tracking on)"
         elseif not came then
             came = not inside.done and "waiting (fight, Feign Death, or the first seconds)"
@@ -2024,16 +2054,16 @@ local function bossCommand(rest)
     changeBoss(id, t)
 end
 
--- For the window's list of bosses: { id, boss, zone, tracking, spellID, room, here, builtIn, base } each (here: of
--- the place you are in; builtIn: the addon's, not yours; base: the built-in tracking yours replaces, or nil). The
--- place you are in first, then by place and name.
+-- For the window's list of bosses: { id, boss, zone, tracking, spellID, room, here, raid, builtIn, base } each
+-- (here: of the place you are in; raid: of a raid; builtIn: the addon's, not yours; base: the built-in tracking yours
+-- replaces, or nil). The place you are in first, then by place and name.
 function ns.Bosses()
     local out = {}
     for id, b in pairs(allBosses()) do
         local base = not b.builtIn and builtInBoss(id)
         out[#out + 1] = { id = id, boss = bossLabel(id, b), zone = tostring(b.zone or b.place), tracking = b.name,
             spellID = b.spellID, room = type(b.pos) == "table", here = inside ~= nil and b.place == inside.id,
-            builtIn = b.builtIn == true, base = base and base.name or nil }
+            raid = isRaid(b.place), builtIn = b.builtIn == true, base = base and base.name or nil }
     end
     table.sort(out, function(a, c)
         if a.here ~= c.here then return a.here end
@@ -2041,6 +2071,12 @@ function ns.Bosses()
         return a.boss < c.boss
     end)
     return out
+end
+
+-- The window: "raid" in a raid, "dungeon" in another dungeon (or a scenario); nil outside and in a battleground.
+function ns.PlaceKind()
+    if not inside or inside.pvp then return end
+    return isRaid(inside.id) and "raid" or "dungeon"
 end
 
 -- The window: the tracking of a creature type (its ID) becomes the boss's; or the boss forgotten.
@@ -2157,6 +2193,7 @@ frame:SetScript("OnEvent", function(_, event, arg1, arg2, _, _, arg5)
         if type(TrackByTargetDB.skip) ~= "table" then TrackByTargetDB.skip = {} end
         if type(TrackByTargetDB.dungeons) ~= "table" then TrackByTargetDB.dungeons = {} end
         if type(TrackByTargetDB.bosses) ~= "table" then TrackByTargetDB.bosses = {} end
+        if type(TrackByTargetDB.raids) ~= "table" then TrackByTargetDB.raids = {} end
         if type(TrackByTargetDB.dungeonBack) ~= "table" then TrackByTargetDB.dungeonBack = nil end
         if type(TrackByTargetDB.lastGather) ~= "table" then TrackByTargetDB.lastGather = {} end
         for who, key in pairs(TrackByTargetDB.lastGather) do

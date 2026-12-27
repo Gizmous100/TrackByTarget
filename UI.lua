@@ -229,6 +229,14 @@ local function Create()
             .. "talents, the addon switches as without this check.\n\nTrack target now works either way." },
         function() return ns.db.needTalent end, function(v) ns.Set("needTalent", v) end)
     y = y + ROW
+    -- under it, pushed in further: battlegrounds don't wait for the talent
+    MakeCheck(68, y, "Battlegrounds: Track Humanoids even without it",
+        { "Battlegrounds without Improved Tracking", "In battlegrounds and arenas, Track Humanoids (or the one you "
+            .. "picked for that battleground) goes on as you come in, also while the talent isn't taken: it shows the "
+            .. "enemy players on the minimap, talent or not. When you leave, it goes back as after a fight.\n\n"
+            .. "Changes something only for a hunter without the talent, with the box above ticked." },
+        function() return ns.db.bgNoTalent end, function(v) ns.Set("bgNoTalent", v) end)
+    y = y + ROW
     -- dungeons: no switching by target there (the game hides the type), the place's own tracking instead
     MakeCheck(48, y,
         function()
@@ -271,8 +279,8 @@ local function Create()
     local bossBtn = MakeButton(f, "Bosses", 90, function() UI.ToggleBosses() end)
     bossBtn:SetPoint("TOPLEFT", f, "TOPLEFT", 74, -y)
     bossBtn:SetScript("OnEnter", function(self)
-        Tip(self, "Bosses", "The tracking remembered for each boss, by place. Change it there, if you forgot to "
-            .. "switch before the pull, or forget it.")
+        Tip(self, "Bosses", "The tracking remembered for each boss, by place, the dungeons' and the raids' each in "
+            .. "a tab of their own. Change it there, if you forgot to switch before the pull, or forget it.")
     end)
     bossBtn:SetScript("OnLeave", function() GameTooltip:Hide() end)
     bossFS = f:CreateFontString(nil, "OVERLAY")
@@ -390,17 +398,55 @@ local function Create()
 end
 
 ------------------------------------------------------------------------------------------------ bosses
--- Beside the window: the bosses remembered, by place (the one you are in first). A row each: the boss, the creature
--- trackings this character has as icons (lit: the boss's; a click on another makes it the boss's), and Forget.
+-- Beside the window: the bosses remembered, by place (the one you are in first), in two tabs: dungeons, raids. A row
+-- each: the boss, the creature trackings this character has as icons (lit: the boss's; a click on another makes it
+-- the boss's), and Forget.
 local BW = 470 -- the panel's width
 local LIST_W = BW - 50 -- its list, the scroll bar on the right
 local BOSS_ROW, ICON, ICON_GAP = 28, 22, 4
 local NAME_W = 160 -- the boss's name; the icons after it
 local UNKNOWN_ICON = "Interface\\Icons\\INV_Misc_QuestionMark"
-local panel, list, empty
+local TAB_W, TAB_H, TAB_TOP = 130, 26, 46
+-- the tabs: { key (ns.PlaceKind's), name, tip, none: the list's text without a boss there }
+local TABS = {
+    { key = "dungeon", name = "Dungeons", tip = "The bosses of dungeons.",
+        none = "No dungeon boss remembered yet. A boss is remembered at its pull, with the creature tracking on in "
+            .. "its fight. That works in dungeons and raids, not in battlegrounds." },
+    { key = "raid", name = "Raids", tip = "The bosses of raids. The game says which places are raids as you come "
+            .. "in; Forever's raids are known before that.",
+        none = "No raid boss remembered yet. A raid's boss is remembered at its pull as a dungeon's is, with the "
+            .. "creature tracking on in its fight." },
+}
+local panel, list, empty, scroll
+local tabs = {} -- the tab buttons, in TABS's order
+local tabShown = "dungeon" -- the tab picked; on opening, the one of the place you are in
 local heads, rows = {}, {} -- made as needed, kept for the next refresh
 
 local function HideTip() GameTooltip:Hide() end
+
+-- A tab over the list: its name and how many bosses it has; the one shown lit.
+local function MakeTab(p, i, def)
+    local b = CreateFrame("Button", nil, p, "BackdropTemplate")
+    b:SetSize(TAB_W, TAB_H)
+    b:SetPoint("TOPLEFT", p, "TOPLEFT", 16 + (i - 1) * (TAB_W + 6), -TAB_TOP)
+    b:SetBackdrop({ bgFile = "Interface\\Buttons\\WHITE8x8", edgeFile = "Interface\\Buttons\\WHITE8x8", edgeSize = 1 })
+    local hl = b:CreateTexture(nil, "HIGHLIGHT")
+    hl:SetAllPoints()
+    hl:SetColorTexture(1, 1, 1, 0.06)
+    b.label = b:CreateFontString(nil, "OVERLAY")
+    b.label:SetFontObject(FONT.Body())
+    b.label:SetPoint("CENTER")
+    b.tab = def.key
+    b:SetScript("OnClick", function()
+        if tabShown == def.key then return end
+        tabShown = def.key
+        scroll:SetVerticalScroll(0)
+        UI.RefreshBosses()
+    end)
+    b:SetScript("OnEnter", function(self) Tip(self, def.name, def.tip) end)
+    b:SetScript("OnLeave", HideTip)
+    return b
+end
 
 local function CreateBosses()
     if panel then return panel end
@@ -418,16 +464,23 @@ local function CreateBosses()
     local close = CreateFrame("Button", nil, p, "UIPanelCloseButton")
     close:SetPoint("TOPRIGHT", -2, -2)
     close:SetScript("OnClick", function() p:Hide() end)
+    for i, def in ipairs(TABS) do tabs[i] = MakeTab(p, i, def) end
+    -- under the tabs, the width of the panel: the line the tab shown stands on
+    local line = p:CreateTexture(nil, "ARTWORK")
+    line:SetColorTexture(ACCENT[1], ACCENT[2], ACCENT[3], 0.35)
+    line:SetPoint("TOPLEFT", 16, -(TAB_TOP + TAB_H))
+    line:SetSize(BW - 32, 1)
+    local subTop = TAB_TOP + TAB_H + 10
     local sub = p:CreateFontString(nil, "OVERLAY")
     sub:SetFontObject(FONT.Small())
-    sub:SetPoint("TOPLEFT", 18, -44)
+    sub:SetPoint("TOPLEFT", 18, -subTop)
     sub:SetWidth(BW - 36)
     sub:SetJustifyH("LEFT")
     sub:SetText("The tracking on in a boss's fight is remembered for it: its icon is lit. Click another to change "
         .. "it, if you forgot to switch before the pull. Forget: its next pull remembers it anew. Built in: the "
         .. "addon's, until you pick another.")
-    local top = 44 + sub:GetStringHeight() + 12
-    local scroll = CreateFrame("ScrollFrame", nil, p, "UIPanelScrollFrameTemplate")
+    local top = subTop + sub:GetStringHeight() + 12
+    scroll = CreateFrame("ScrollFrame", nil, p, "UIPanelScrollFrameTemplate")
     scroll:SetPoint("TOPLEFT", 16, -top)
     scroll:SetPoint("BOTTOMRIGHT", -34, 14)
     list = CreateFrame("Frame", nil, scroll)
@@ -438,9 +491,13 @@ local function CreateBosses()
     empty:SetPoint("TOPLEFT", 2, -4)
     empty:SetWidth(LIST_W - 4)
     empty:SetJustifyH("LEFT")
-    empty:SetText("No boss remembered yet. A boss is remembered at its pull, with the creature tracking on in its "
-        .. "fight. That works in dungeons and raids, not in battlegrounds.")
     p:SetScript("OnShow", function()
+        -- the tab of the place you are in; outside, the one picked last
+        local where = ns.PlaceKind()
+        if where and where ~= tabShown then
+            tabShown = where
+            scroll:SetVerticalScroll(0)
+        end
         -- beside the window, on the right; on the left when the screen ends there (the window opens in the middle)
         p:ClearAllPoints()
         local right, screen = frame:GetRight(), UIParent:GetRight()
@@ -536,9 +593,37 @@ local function Row(i)
     return r
 end
 
+-- A tab's look: lit when shown; its name with how many bosses it has.
+local function TabLook(b, def, count)
+    local on = def.key == tabShown
+    if on then
+        b:SetBackdropColor(ACCENT[1], ACCENT[2], ACCENT[3], 0.16)
+        b:SetBackdropBorderColor(ACCENT[1], ACCENT[2], ACCENT[3], 1)
+        b.label:SetTextColor(1, 1, 1)
+    else
+        b:SetBackdropColor(1, 1, 1, 0.03)
+        b:SetBackdropBorderColor(0.3, 0.3, 0.3, 0.8)
+        b.label:SetTextColor(0.6, 0.6, 0.6)
+    end
+    b.label:SetText(("%s   %s%d|r"):format(def.name, GRAY, count))
+end
+
 function UI.RefreshBosses()
     if not (panel and panel:IsShown()) then return end
-    local entries, kinds = ns.Bosses(), ns.CreatureTrackings()
+    local all, kinds = ns.Bosses(), ns.CreatureTrackings()
+    -- the shown tab's bosses, and how many each tab has
+    local entries, count, none = {}, {}, nil
+    for _, def in ipairs(TABS) do
+        count[def.key] = 0
+        if def.key == tabShown then none = def.none end
+    end
+    for _, e in ipairs(all) do
+        local key = e.raid and "raid" or "dungeon"
+        count[key] = count[key] + 1
+        if key == tabShown then entries[#entries + 1] = e end
+    end
+    for i, def in ipairs(TABS) do TabLook(tabs[i], def, count[def.key]) end
+    empty:SetText(none)
     local y, h, n, zone = 0, 0, 0, nil
     for _, e in ipairs(entries) do
         if e.zone ~= zone then
@@ -683,6 +768,7 @@ local function WelcomeNotes()
     elseif db.needTalent and ns.Talent().state == "no" then
         out[#out + 1] = "Improved Tracking isn't taken: automatic switching waits for it. Take it (Survival), or "
             .. "turn the check off in the settings."
+            .. (db.bgNoTalent and " In battlegrounds Track Humanoids goes on without it." or "")
     end
     if ns.GatherForcer and ns.GatherForcer() then
         out[#out + 1] = "TheSentenced's |cffffffffAutomatyczne tropienie|r is on: every 15 seconds it turns Find "
